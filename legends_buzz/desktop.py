@@ -22,17 +22,17 @@ def _is_reparse_link(p: Path) -> bool:
 
 
 def _check_no_symlink_chain(path: Path) -> None:
-    """Reject symlinked/junction target paths or parent directories before .resolve() or stat()."""
+    """Reject symlinked/junction parent directories or target paths top-down before .resolve() or stat()."""
     from .api import BuzzSecurityError
 
-    target = Path(path).expanduser()
-    if _is_reparse_link(target):
-        raise BuzzSecurityError(f"Refusing symlink or junction path: {target}")
-    for parent in target.absolute().parents:
+    abs_target = Path(path).expanduser().absolute()
+    for parent in reversed(abs_target.parents):
         if sys.platform == "darwin" and parent in _MACOS_SYSTEM_SYMLINKS:
             continue
         if _is_reparse_link(parent):
             raise BuzzSecurityError(f"Refusing path under symlink or junction parent directory: {parent}")
+    if _is_reparse_link(abs_target):
+        raise BuzzSecurityError(f"Refusing symlink or junction path: {abs_target}")
 
 
 def sha256_file_bounded(path: Path, max_bytes: int = MAX_BINARY_HASH_BYTES) -> str:

@@ -57,17 +57,24 @@ MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 _BECH32_CHARSET = set("qpzry9x8gf2tvdw0s3jn54khce6mua7l")
 _NSEC_RE = re.compile(
-    r"(?<![A-Za-z0-9])nsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,120}(?![A-Za-z0-9])",
+    r"(?:((?<!\\)\\[nrtbf]|(?<!\\)\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9]))"
+    r"nsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,120}(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _HEX64_ENV_RE = re.compile(
-    r"((?:BUZZ_PRIVATE_KEY|BUZZ_PRIVATE_KEY_HEX|BUZZ_NSEC|private_key)\s*[=:]\s*['\"]?)([0-9a-fA-F]{64})(?![0-9a-fA-F])",
+    r"((?:BUZZ_PRIVATE_KEY|BUZZ_PRIVATE_KEY_HEX|BUZZ_NSEC|private_key)(?:\\?['\"])?\s*[=:]\s*(?:\\?['\"])?)([0-9a-fA-F]{64})(?![0-9a-fA-F])",
     re.IGNORECASE,
 )
 _TOKEN_ENV_RE = re.compile(
-    r"((?:BUZZ_FEDERATED_IDENTITY_TOKEN|Authorization|Bearer)\s*[=:]?\s*['\"]?)([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])",
+    r"(?<![A-Za-z0-9_])((?:BUZZ_FEDERATED_IDENTITY_TOKEN|Authorization)(?:\\?['\"])?\s*[=:]\s*(?:Bearer\s+)?(?:\\?['\"])?|Bearer\s+(?:\\?['\"])?)([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])",
     re.IGNORECASE,
 )
+_SECRET_KEY_NAMES = frozenset(
+    {"buzz_private_key", "buzz_private_key_hex", "buzz_nsec", "private_key"}
+)
+_SECRET_TOKEN_NAMES = frozenset({"buzz_federated_identity_token", "authorization"})
+_EXACT_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_BEARER_PREFIX_RE = re.compile(r"^(Bearer\s+)(.*)$", re.IGNORECASE | re.DOTALL)
 
 
 class BuzzValidationError(ValueError):
@@ -93,10 +100,47 @@ def scrub_secrets(text: str | None) -> str:
     """Mask nsec1 Bech32 keys, 64-character hex secret keys, and federated bearer tokens."""
     if not text:
         return ""
-    scrubbed = _NSEC_RE.sub("nsec1[REDACTED]", str(text))
+    scrubbed = _NSEC_RE.sub(lambda m: f"{m.group(1) or ''}nsec1[REDACTED]", str(text))
     scrubbed = _HEX64_ENV_RE.sub(r"\1[REDACTED_HEX64]", scrubbed)
     scrubbed = _TOKEN_ENV_RE.sub(r"\1[REDACTED_TOKEN]", scrubbed)
     return scrubbed
+
+
+def scrub_payload(value: Any) -> Any:
+    """Recursively scrub secrets from structured payloads before JSON serialization."""
+    if isinstance(value, str):
+        return scrub_secrets(value)
+    if isinstance(value, dict):
+        cleaned: dict[Any, Any] = {}
+        for k, v in value.items():
+            clean_key = scrub_secrets(k) if isinstance(k, str) else k
+            key_lower = k.strip().lower() if isinstance(k, str) else ""
+            if isinstance(v, str) and key_lower in _SECRET_KEY_NAMES:
+                stripped = v.strip()
+                if _EXACT_HEX64_RE.fullmatch(stripped):
+                    cleaned[clean_key] = "[REDACTED_HEX64]"
+                elif stripped.lower().startswith("nsec1"):
+                    cleaned[clean_key] = "nsec1[REDACTED]"
+                else:
+                    cleaned[clean_key] = scrub_secrets(v)
+            elif isinstance(v, str) and key_lower in _SECRET_TOKEN_NAMES:
+                stripped = v.strip()
+                if len(stripped) >= 16:
+                    bearer_match = _BEARER_PREFIX_RE.match(stripped)
+                    if bearer_match:
+                        cleaned[clean_key] = f"{bearer_match.group(1)}[REDACTED_TOKEN]"
+                    else:
+                        cleaned[clean_key] = "[REDACTED_TOKEN]"
+                else:
+                    cleaned[clean_key] = scrub_secrets(v)
+            else:
+                cleaned[clean_key] = scrub_payload(v)
+        return cleaned
+    if isinstance(value, list):
+        return [scrub_payload(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(scrub_payload(item) for item in value)
+    return value
 
 
 _BECH32_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -202,15 +246,15 @@ def _is_reparse_link(p: Path) -> bool:
 
 
 def check_no_symlink_chain(path: Path) -> None:
-    """Verify neither the target path nor any non-system parent directory is a symlink or NTFS junction."""
-    target = Path(path).expanduser()
-    if _is_reparse_link(target):
-        raise BuzzSecurityError(f"Refusing symlink or junction path: {target}")
-    for parent in target.absolute().parents:
+    """Verify neither any non-system parent directory nor the target path is a symlink or NTFS junction."""
+    abs_target = Path(path).expanduser().absolute()
+    for parent in reversed(abs_target.parents):
         if sys.platform == "darwin" and parent in _MACOS_SYSTEM_SYMLINKS:
             continue
         if _is_reparse_link(parent):
             raise BuzzSecurityError(f"Refusing path under symlink or junction parent directory: {parent}")
+    if _is_reparse_link(abs_target):
+        raise BuzzSecurityError(f"Refusing symlink or junction path: {abs_target}")
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -627,7 +671,7 @@ def probe_relay(
         try:
             parsed_doc = json.loads(nip11_resp["body"])
             if isinstance(parsed_doc, dict):
-                nip11_doc = parsed_doc
+                nip11_doc = scrub_payload(parsed_doc)
         except json.JSONDecodeError:
             nip11_doc = {}
 
@@ -817,7 +861,7 @@ def run_buzz_cli(
     parsed_json: Any = None
     if stdout_clean.startswith("{") or stdout_clean.startswith("["):
         try:
-            parsed_json = json.loads(stdout_clean)
+            parsed_json = scrub_payload(json.loads(stdout_clean))
         except json.JSONDecodeError:
             parsed_json = None
 

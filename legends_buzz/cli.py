@@ -23,6 +23,7 @@ from .api import (
     owner_access_audit,
     parse_nip29_invite_uri,
     probe_relay,
+    scrub_payload,
     scrub_secrets,
     thread_context,
 )
@@ -54,7 +55,8 @@ def _emit_json(
     *,
     overwrite: bool = False,
 ) -> None:
-    rendered = scrub_secrets(json.dumps(payload, indent=2, sort_keys=False) + "\n")
+    safe_payload = scrub_payload(payload)
+    rendered = scrub_secrets(json.dumps(safe_payload, indent=2, sort_keys=False) + "\n")
     if output_path is not None:
         _safe_write_file(output_path, rendered, overwrite=overwrite)
     sys.stdout.write(rendered)

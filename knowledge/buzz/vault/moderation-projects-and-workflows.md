@@ -62,10 +62,10 @@ Introduced in the `1.0.0` CLI, **Projects (`NIP-MP`, `kind:30621`)** group multi
 
 ```bash
 # Create a multi-repo project
-buzz projects create --slug cto-legends --name "CTO Legends Suite" --format json
+buzz projects create cto-legends --name "CTO Legends Suite" --format json
 
 # Attach repositories and draft a project channel
-buzz projects add-repo --slug cto-legends --repo <repo-coord> --format json
+buzz projects add-repo cto-legends --repo <repo-coord> --format json
 buzz projects add-channel --home-channel <home-channel-uuid> --name "cto-legends-dev" --format json
 
 # Pin the project in the user's sidebar

@@ -30,12 +30,14 @@ from legends_buzz.api import (
     _is_disallowed_ip,
     check_no_symlink_chain,
     cli_inventory,
+    scrub_payload,
     scrub_secrets,
     validate_relay_url,
 )
 from legends_buzz.blueprints import BLUEPRINTS, build_relay_upgrade_plan
-from legends_buzz.cli import MAX_NIP29_INPUT_BYTES, main as cli_main
+from legends_buzz.cli import MAX_NIP29_INPUT_BYTES, _emit_json, main as cli_main
 from legends_buzz.desktop import (
+    _check_no_symlink_chain as desktop_check_no_symlink_chain,
     audit_desktop_install,
     scan_embedded_frontend_assets,
     sha256_file_bounded,
@@ -220,6 +222,121 @@ class H1SecretScrubbingAndInviteTests(unittest.TestCase):
         parsed = json.loads(resp["body"])
         self.assertIn("nsec1[REDACTED]", parsed["name"])
 
+    def test_p2_h1_multiline_json_escaped_and_dict_key_secrets_scrubbed(self) -> None:
+        synth_nsec = _synth_bech32("nsec", b"\x66" * 32)
+        synth_hex = "12" * 32
+        synth_tok = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9_p2h1"
+
+        # 1. Multiline / control-escaped nsec1 in JSON payload via _emit_json & scrub_payload
+        payload = {
+            "multiline": f"line1\n{synth_nsec}\t{synth_nsec}\r{synth_nsec}",
+            "quoted_env": f'BUZZ_PRIVATE_KEY="{synth_hex}" BUZZ_FEDERATED_IDENTITY_TOKEN="{synth_tok}"',
+            "BUZZ_PRIVATE_KEY": synth_hex,
+            "private_key": synth_hex,
+            "buzz_nsec": synth_nsec,
+            "BUZZ_FEDERATED_IDENTITY_TOKEN": synth_tok,
+            "Authorization": f"Bearer {synth_tok}",
+            "nested": [
+                {"authorization": synth_tok},
+                {"buzz_private_key_hex": synth_hex},
+            ],
+        }
+        out_buf = io.StringIO()
+        with mock.patch("sys.stdout", out_buf):
+            _emit_json(payload)
+        emitted = out_buf.getvalue()
+        self.assertNotIn(synth_nsec, emitted)
+        self.assertNotIn(synth_hex, emitted)
+        self.assertNotIn(synth_tok, emitted)
+        parsed = json.loads(emitted)
+        self.assertEqual(parsed["multiline"], "line1\nnsec1[REDACTED]\tnsec1[REDACTED]\rnsec1[REDACTED]")
+        self.assertEqual(parsed["BUZZ_PRIVATE_KEY"], "[REDACTED_HEX64]")
+        self.assertEqual(parsed["private_key"], "[REDACTED_HEX64]")
+        self.assertEqual(parsed["buzz_nsec"], "nsec1[REDACTED]")
+        self.assertEqual(parsed["BUZZ_FEDERATED_IDENTITY_TOKEN"], "[REDACTED_TOKEN]")
+        self.assertEqual(parsed["Authorization"], "Bearer [REDACTED_TOKEN]")
+        self.assertEqual(parsed["nested"][0]["authorization"], "[REDACTED_TOKEN]")
+        self.assertEqual(parsed["nested"][1]["buzz_private_key_hex"], "[REDACTED_HEX64]")
+        self.assertIn("[REDACTED_HEX64]", parsed["quoted_env"])
+        self.assertIn("[REDACTED_TOKEN]", parsed["quoted_env"])
+
+        # 2. Raw JSON-serialized HTTP body with \n, \t, \r, \b, \f, \u000a prefixes and escaped quotes / JSON keys
+        raw_json_body = (
+            json.dumps(
+                {
+                    "desc": f"line1\n{synth_nsec}\t{synth_nsec}\r{synth_nsec}\b{synth_nsec}\f{synth_nsec}",
+                    "env": f'BUZZ_PRIVATE_KEY="{synth_hex}" BUZZ_FEDERATED_IDENTITY_TOKEN="{synth_tok}"',
+                    "BUZZ_PRIVATE_KEY": synth_hex,
+                    "BUZZ_FEDERATED_IDENTITY_TOKEN": synth_tok,
+                    "Authorization": f"Bearer {synth_tok}",
+                }
+            )
+            + f' "\\u000a{synth_nsec}"'
+        )
+        scrubbed_raw = scrub_secrets(raw_json_body)
+        self.assertNotIn(synth_nsec, scrubbed_raw)
+        self.assertNotIn(synth_hex, scrubbed_raw)
+        self.assertNotIn(synth_tok, scrubbed_raw)
+        self.assertIn(r"\nnsec1[REDACTED]", scrubbed_raw)
+        self.assertIn(r"\tnsec1[REDACTED]", scrubbed_raw)
+        self.assertIn(r"\rnsec1[REDACTED]", scrubbed_raw)
+        self.assertIn(r"\bnsec1[REDACTED]", scrubbed_raw)
+        self.assertIn(r"\fnsec1[REDACTED]", scrubbed_raw)
+        self.assertIn(r"\u000ansec1[REDACTED]", scrubbed_raw)
+
+        # Verify raw JSON HTTP 200 body via _http_get() has zero leak and stays valid JSON
+        http_body_bytes = json.dumps(
+            {
+                "description": f"line1\n{synth_nsec}",
+                "BUZZ_PRIVATE_KEY": synth_hex,
+                "BUZZ_FEDERATED_IDENTITY_TOKEN": synth_tok,
+                "env_line": f'BUZZ_PRIVATE_KEY="{synth_hex}"',
+            }
+        ).encode("utf-8")
+
+        class _FakeResp:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def read(self, n: int = -1) -> bytes:
+                return http_body_bytes[:n] if n >= 0 else http_body_bytes
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class _FakeOpener:
+            def open(self, req, timeout=10.0):
+                return _FakeResp()
+
+        with mock.patch("urllib.request.build_opener", return_value=_FakeOpener()):
+            resp = _http_get("https://buzz.example.com/")
+        self.assertNotIn(synth_nsec, resp["body"])
+        self.assertNotIn(synth_hex, resp["body"])
+        self.assertNotIn(synth_tok, resp["body"])
+        parsed_http = json.loads(resp["body"])
+        self.assertEqual(parsed_http["description"], "line1\nnsec1[REDACTED]")
+        self.assertEqual(parsed_http["BUZZ_PRIVATE_KEY"], "[REDACTED_HEX64]")
+        self.assertEqual(parsed_http["BUZZ_FEDERATED_IDENTITY_TOKEN"], "[REDACTED_TOKEN]")
+
+    def test_p2_h1_benign_authorization_and_bearer_strings_preserved_verbatim(self) -> None:
+        benign_cases = [
+            "https://auth.example.com/authorization/oauth2/callback",
+            "authorization_header_missing_on_request",
+            "bearer_assertion_expired_retry_login",
+        ]
+        for text in benign_cases:
+            with self.subTest(text=text):
+                self.assertEqual(scrub_secrets(text), text)
+                self.assertEqual(scrub_payload({"detail": text})["detail"], text)
+
+        out_buf = io.StringIO()
+        with mock.patch("sys.stdout", out_buf):
+            _emit_json({"cases": benign_cases})
+        self.assertEqual(json.loads(out_buf.getvalue())["cases"], benign_cases)
+
 
 class H2ReparseLinkAndNtfsJunctionTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows NTFS directory junction test requires Windows")
@@ -316,6 +433,43 @@ class H2ReparseLinkAndNtfsJunctionTests(unittest.TestCase):
                     audit_desktop_install(install_dir=root)
             self.assertFalse(called_is_file_on_target)
             self.assertEqual(target_script.name, "native-mcp-client.mjs")
+
+    def test_p2_l1_check_no_symlink_chain_traverses_parents_top_down_before_leaf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            leaf = Path(tmp) / "lvl1" / "lvl2" / "leaf.txt"
+            abs_leaf = leaf.expanduser().absolute()
+            expected_order = list(reversed(abs_leaf.parents)) + [abs_leaf]
+            if sys.platform == "darwin":
+                expected_order = [p for p in expected_order if p not in {Path("/var"), Path("/tmp"), Path("/etc")}]
+
+            for label, checker, patch_target in (
+                ("api", check_no_symlink_chain, "legends_buzz.api._is_reparse_link"),
+                ("desktop", desktop_check_no_symlink_chain, "legends_buzz.desktop._is_reparse_link"),
+            ):
+                with self.subTest(module=label, mode="full_order"):
+                    seen: list[Path] = []
+
+                    def record_clean(p: Path) -> bool:
+                        seen.append(p)
+                        return False
+
+                    with mock.patch(patch_target, side_effect=record_clean):
+                        checker(leaf)
+                    self.assertEqual(seen, expected_order)
+
+                with self.subTest(module=label, mode="short_circuit_at_parent"):
+                    seen_short: list[Path] = []
+
+                    def fail_at_lvl1(p: Path) -> bool:
+                        seen_short.append(p)
+                        return p.name == "lvl1"
+
+                    with mock.patch(patch_target, side_effect=fail_at_lvl1):
+                        with self.assertRaises(BuzzSecurityError):
+                            checker(leaf)
+                    self.assertEqual(seen_short[-1].name, "lvl1")
+                    self.assertNotIn(abs_leaf, seen_short)
+                    self.assertFalse(any(p.name in ("lvl2", "leaf.txt") for p in seen_short))
 
 
 class M1HostnameEncodeNaddrAndSixToFourTests(unittest.TestCase):
@@ -492,6 +646,24 @@ class M3CliFlagsAndProtocolCorrectnessTests(unittest.TestCase):
             txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("projects add-channel --home-channel", txt)
             self.assertNotIn("projects add-channel --slug", txt)
+
+    def test_p2_l2_projects_subcommands_use_positional_slug(self) -> None:
+        proj = query_mcp_map(domain="projects")["domains"][0]
+        by_name = {s["name"]: s["syntax"] for s in proj["subcommands"]}
+        for subcmd in ("create", "get", "add-repo", "remove-repo", "update", "delete"):
+            with self.subTest(subcmd=subcmd):
+                syntax = by_name[subcmd]
+                self.assertNotIn("--slug", syntax)
+                self.assertIn(f"projects {subcmd} <slug>", syntax)
+
+        for rel in (
+            "wiki/moderation-projects-and-workflows.md",
+            "knowledge/buzz/vault/moderation-projects-and-workflows.md",
+        ):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("buzz projects create cto-legends --name", txt)
+            self.assertIn("buzz projects add-repo cto-legends --repo", txt)
+            self.assertNotIn("--slug", txt)
 
     def test_strict_kind_group_id_address_coord_tags_and_empty_tree(self) -> None:
         # Float and bool kinds rejected
