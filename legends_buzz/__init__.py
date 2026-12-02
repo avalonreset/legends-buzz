@@ -1,7 +1,7 @@
-"""legends-buzz: Self-hosted Block Buzz relay operations, 26-domain MCP-to-CLI routing, and desktop/relay verification."""
+"""legends-buzz: Self-hosted Block Buzz relay operations, MCP-to-CLI routing, NIP-29 diagnostics, and desktop/relay verification."""
 from __future__ import annotations
 
-__version__ = "0.1.3"
+__version__ = "0.2.0"
 
 from .api import (
     BuzzOperationError,
@@ -30,7 +30,32 @@ from .api import (
 )
 from .blueprints import BLUEPRINTS, build_relay_upgrade_plan, get_blueprint, list_blueprints
 from .desktop import audit_desktop_install, inspect_pe_file, scan_embedded_frontend_assets
-from .mcp_map import ENV_VARS, EXIT_CODES, MCP_DOMAINS, query_mcp_map, render_mcp_map_markdown
+from .mcp_map import (
+    ENV_VARS,
+    EXIT_CODES,
+    MCP_DOMAINS,
+    OFFICIAL_MCP_SURFACES,
+    mcp_domain_count,
+    mcp_subcommand_count,
+    query_mcp_map,
+    render_mcp_map_markdown,
+)
+from .nip29 import (
+    NIP29_KIND_EDIT_METADATA,
+    NIP29_KIND_GROUP_METADATA,
+    NIP29_KIND_GROUP_PINNED_EVENTS,
+    NIP29_KIND_JOIN_REQUEST,
+    NIP29_KIND_UPDATE_PIN_LIST,
+    build_join_request_event,
+    build_subgroup_tree,
+    build_update_pin_list_event,
+    encode_naddr,
+    inspect_nip29_payload,
+    parse_group_metadata_event,
+    parse_nip11_nip29,
+    parse_nip29_invite_uri,
+    parse_pin_list_event,
+)
 from .resources import resource_info
 
 __all__ = [
@@ -42,21 +67,38 @@ __all__ = [
     "ENV_VARS",
     "EXIT_CODES",
     "MCP_DOMAINS",
+    "NIP29_KIND_EDIT_METADATA",
+    "NIP29_KIND_GROUP_METADATA",
+    "NIP29_KIND_GROUP_PINNED_EVENTS",
+    "NIP29_KIND_JOIN_REQUEST",
+    "NIP29_KIND_UPDATE_PIN_LIST",
+    "OFFICIAL_MCP_SURFACES",
     "audit_desktop_install",
+    "build_join_request_event",
     "build_relay_upgrade_plan",
+    "build_subgroup_tree",
+    "build_update_pin_list_event",
     "channel_snapshot",
     "classify_key",
     "cli_inventory",
     "doctor_report",
+    "encode_naddr",
     "get_blueprint",
     "inspect_media_attachment",
+    "inspect_nip29_payload",
     "inspect_pe_file",
     "list_blueprints",
+    "mcp_domain_count",
+    "mcp_subcommand_count",
     "membership_check",
     "message_canary",
     "normalize_pubkey",
     "owner_access_audit",
     "parse_env_file",
+    "parse_group_metadata_event",
+    "parse_nip11_nip29",
+    "parse_nip29_invite_uri",
+    "parse_pin_list_event",
     "probe_relay",
     "query_mcp_map",
     "render_mcp_map_markdown",

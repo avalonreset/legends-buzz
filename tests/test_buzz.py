@@ -42,7 +42,15 @@ from legends_buzz.api import (
 from legends_buzz.blueprints import BLUEPRINTS, build_relay_upgrade_plan, get_blueprint, list_blueprints
 from legends_buzz.cli import main as cli_main
 from legends_buzz.desktop import audit_desktop_install, inspect_pe_file, scan_embedded_frontend_assets
-from legends_buzz.mcp_map import EXIT_CODES, MCP_DOMAINS, query_mcp_map, render_mcp_map_markdown
+from legends_buzz.mcp_map import (
+    EXIT_CODES,
+    MCP_DOMAINS,
+    OFFICIAL_MCP_SURFACES,
+    mcp_domain_count,
+    mcp_subcommand_count,
+    query_mcp_map,
+    render_mcp_map_markdown,
+)
 from legends_buzz.resources import resource_info
 
 
@@ -188,22 +196,37 @@ class DesktopPeAndAssetAuditTests(unittest.TestCase):
 
 
 class McpMapAndBlueprintTests(unittest.TestCase):
-    def test_mcp_map_covers_all_26_domains_and_exit_codes(self) -> None:
-        self.assertEqual(len(MCP_DOMAINS), 26)
+    def test_mcp_map_covers_all_28_domains_and_exit_codes(self) -> None:
+        self.assertEqual(len(MCP_DOMAINS), 28)
+        self.assertEqual(mcp_domain_count(), 28)
+        self.assertEqual(mcp_subcommand_count(), 134)
         self.assertEqual(set(EXIT_CODES.keys()), {0, 1, 2, 3, 4, 5})
         full = query_mcp_map()
-        self.assertEqual(full["domain_count"], 26)
-        self.assertGreaterEqual(full["subcommand_count"], 100)
+        self.assertEqual(full["domain_count"], 28)
+        self.assertEqual(full["subcommand_count"], 134)
+        self.assertEqual(full["catalog_domain_count"], 28)
+        self.assertEqual(full["catalog_subcommand_count"], 134)
+        self.assertGreaterEqual(len(OFFICIAL_MCP_SURFACES), 3)
 
         filtered = query_mcp_map(domain="projects")
         self.assertEqual(filtered["domain_count"], 1)
         self.assertEqual(filtered["domains"][0]["domain"], "projects")
+
+        raw_domain = query_mcp_map(domain="raw")
+        self.assertEqual(raw_domain["domain_count"], 1)
+        self.assertEqual([s["name"] for s in raw_domain["domains"][0]["subcommands"]], ["query", "publish"])
+
+        tpl_domain = query_mcp_map(domain="channel_templates")
+        self.assertEqual(tpl_domain["domain_count"], 1)
+        self.assertEqual(tpl_domain["subcommand_count"], 2)
 
         intent_res = query_mcp_map(intent="unread channels and thread replies")
         self.assertGreaterEqual(intent_res["domain_count"], 2)
 
         md = render_mcp_map_markdown(filtered)
         self.assertIn("# Block Buzz MCP-to-CLI Reference Map", md)
+        self.assertIn("buzz-native", md)
+        self.assertIn("buzz-dev-mcp", md)
         self.assertNotIn("\u2014", md)
         self.assertNotIn("\u2013", md)
 

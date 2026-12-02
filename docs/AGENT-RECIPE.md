@@ -17,11 +17,12 @@ Read [the Block Buzz knowledge vault](../wiki/index.md). Choose the runbook matc
 |---|---|---|
 | Offline readiness | `doctor --json` | Checks Python 3.11+, knowledge pack hashes, PE subsystem safety, and CLI inventory |
 | Live relay & auth check | `doctor --live --relay URL [--env-file FILE]` | Verifies `/_readiness`, `/health`, NIP-11, and authenticated channel membership |
-| Knowledge & blueprints | `resources --json` | Emits verified knowledge pack manifest path, recipe path, and blueprint names |
-| 26-domain MCP-to-CLI map | `mcp-map [--domain D] [--intent Q] [--format json\|markdown]` | Maps all 26 Buzz command domains and 108 subcommands without an MCP daemon |
-| Inspect installed `buzz` CLI | `cli-inventory [--buzz-bin PATH] --json` | Detects `1.0.0+` vs `0.5.x` CLI generation, `--format agent`, and command groups |
-| Audit Desktop install | `desktop-audit [--install-dir DIR] --json` | Detects Windows NTFS `Buzz.exe`/`buzz.exe` collisions and embedded WebView assets |
-| Probe 6 relay surfaces | `relay-probe --relay URL --json` | SSRF-guarded probe of `/_readiness`, `/health`, NIP-11, Tauri CORS (`tauri://localhost`), `/invite/*` CSP edge, and `/pair` RFC 6455 WebSocket `101` |
+| Knowledge & blueprints | `resources --json` | Emits verified knowledge pack manifest path, `routes.json`, recipe path, and blueprint names |
+| 28-domain MCP-to-CLI map | `mcp-map [--domain D] [--intent Q] [--format json\|markdown]` | Maps all 28 Buzz command domains and 134 subcommands (incl. `raw` and `channel_templates`) without an MCP daemon, and contrasts `buzz-dev-mcp` / `buzz-native` |
+| Inspect NIP-29 events & invites | `nip29-inspect [--invite-uri URI \| --event-json JSON \| --event-file FILE]` | Offline validator for `kind:9010`/`39005` pin lists (`e`/`a` tags), `kind:39000`/`9002` subgroups (`parent`/`child`), `banner`/`hidden` tags, and `naddr1...?invite=<code>` URIs |
+| Inspect installed `buzz` CLI | `cli-inventory [--buzz-bin PATH] --json` | Detects `1.0.0+` vs `0.5.x` CLI generation, `--format agent`, `raw`, `channel_templates`, and command groups |
+| Audit Desktop install | `desktop-audit [--install-dir DIR] --json` | Detects Windows NTFS `Buzz.exe`/`buzz.exe` collisions, embedded WebView assets, and `native-mcp-client.mjs` |
+| Probe 6 relay surfaces | `relay-probe --relay URL --json` | SSRF-guarded probe of `/_readiness`, `/health`, NIP-11 (incl. `nip29.subgroups`), Tauri CORS (`tauri://localhost`), `/invite/*` CSP edge, and `/pair` RFC 6455 WebSocket `101` |
 | Verify relay membership | `membership-check --relay URL [--env-file FILE] --json` | Distinguishes `member` access from `residual_403` (`/invite/<token>`) and `nip_fi_required` |
 | Audit owner governance | `owner-access-audit --relay URL [--expected-pubkey PK] --json` | Verifies `owner`/`admin` role coverage (accepts `npub1...` or 64-char hex) and duplicate channel names across shared channels |
 | Snapshot channel state | `channel-snapshot --channel UUID [--limit N] --json` | Captures channel metadata, members, canvas, and structured JSON messages |

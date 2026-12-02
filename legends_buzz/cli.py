@@ -17,16 +17,23 @@ from .api import (
     cli_inventory,
     doctor_report,
     inspect_media_attachment,
+    inspect_nip29_payload,
     membership_check,
     message_canary,
     owner_access_audit,
+    parse_nip29_invite_uri,
     probe_relay,
     scrub_secrets,
     thread_context,
 )
 from .blueprints import build_relay_upgrade_plan, get_blueprint, list_blueprints
 from .desktop import audit_desktop_install
-from .mcp_map import query_mcp_map, render_mcp_map_markdown
+from .mcp_map import (
+    mcp_domain_count,
+    mcp_subcommand_count,
+    query_mcp_map,
+    render_mcp_map_markdown,
+)
 from .resources import resource_info
 
 
@@ -51,11 +58,13 @@ def _emit_json(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    domain_cnt = mcp_domain_count()
+    subcmd_cnt = mcp_subcommand_count()
     parser = argparse.ArgumentParser(
         prog="legends-buzz",
         description=(
-            "Self-hosted Block Buzz relay operations, 26-domain MCP-to-CLI routing, "
-            "and desktop/relay verification for AI coding agents."
+            f"Self-hosted Block Buzz relay operations, {domain_cnt}-domain MCP-to-CLI routing, "
+            "Jul-2026 NIP-29 diagnostics, and desktop/relay verification for AI coding agents."
         ),
     )
     parser.add_argument("--version", action="version", version=f"legends-buzz {__version__}")
@@ -75,12 +84,40 @@ def build_parser() -> argparse.ArgumentParser:
     res_p.add_argument("--overwrite", action="store_true", help="Overwrite --output file if it already exists.")
     res_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
-    mcp_p = sub.add_parser("mcp-map", help="Query the 26-domain / 108-subcommand MCP-to-CLI reference map.")
-    mcp_p.add_argument("--domain", default=None, help="Filter to a single Buzz command domain (e.g. messages, projects).")
+    mcp_p = sub.add_parser(
+        "mcp-map",
+        help=f"Query the {domain_cnt}-domain / {subcmd_cnt}-subcommand MCP-to-CLI reference map.",
+    )
+    mcp_p.add_argument("--domain", default=None, help="Filter to a single Buzz command domain (e.g. messages, projects, raw).")
     mcp_p.add_argument("--intent", default=None, help="Search subcommands by natural-language intent.")
     mcp_p.add_argument("--format", choices=("json", "markdown"), default="json", help="Output format (json or markdown).")
     mcp_p.add_argument("--output", type=Path, default=None, help="Optional file path to write output.")
     mcp_p.add_argument("--overwrite", action="store_true", help="Overwrite --output file if it already exists.")
+
+    nip29_p = sub.add_parser(
+        "nip29-inspect",
+        help=(
+            "Offline Jul-2026 NIP-29 parser and validator for kind:9010/39005 pin lists, "
+            "kind:39000/9002 subgroup/banner/hidden metadata, and naddr1...?invite=<code> URIs."
+        ),
+    )
+    nip29_p.add_argument(
+        "--invite-uri",
+        default=None,
+        help="Parse and validate a NIP-29 naddr1... or naddr1...?invite=<code> URI.",
+    )
+    nip29_p.add_argument(
+        "--event-json",
+        default=None,
+        help="Inline JSON string for a NIP-29 event (kind 9002, 9010, 39000, 39005) or array of kind:39000 events.",
+    )
+    nip29_p.add_argument(
+        "--event-file",
+        type=Path,
+        default=None,
+        help="Path to a JSON file containing a NIP-29 event or array of kind:39000 metadata events.",
+    )
+    nip29_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
     inv_p = sub.add_parser("cli-inventory", help="Inspect the installed buzz CLI binary and its command groups.")
     inv_p.add_argument("--buzz-bin", default=None, help="Explicit path to console buzz CLI binary.")
@@ -236,6 +273,33 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _emit_json(payload, output_path=args.output, overwrite=args.overwrite)
             return 0
+
+        if args.command == "nip29-inspect":
+            provided = sum(
+                1 for item in (args.invite_uri, args.event_json, args.event_file) if item is not None
+            )
+            if provided != 1:
+                raise BuzzValidationError(
+                    "nip29-inspect requires exactly one of --invite-uri, --event-json, or --event-file."
+                )
+            if args.invite_uri is not None:
+                res = parse_nip29_invite_uri(args.invite_uri)
+                _emit_json(res)
+                return 0
+            if args.event_file is not None:
+                check_no_symlink_chain(args.event_file)
+                if not args.event_file.is_file():
+                    raise BuzzValidationError(f"Event JSON file not found: {args.event_file}")
+                raw_json = args.event_file.read_text(encoding="utf-8")
+            else:
+                raw_json = str(args.event_json)
+            try:
+                parsed_payload = json.loads(raw_json)
+            except json.JSONDecodeError as exc:
+                raise BuzzValidationError(f"Invalid JSON passed to nip29-inspect: {exc}") from exc
+            res = inspect_nip29_payload(parsed_payload)
+            _emit_json(res)
+            return 0 if res.get("ok", True) else 1
 
         if args.command == "cli-inventory":
             inv = cli_inventory(buzz_bin=args.buzz_bin)

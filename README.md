@@ -7,10 +7,10 @@
 [![checks](https://img.shields.io/github/actions/workflow/status/avalonreset/legends-buzz/checks.yml?branch=main&label=checks&style=flat-square&labelColor=000000)](https://github.com/avalonreset/legends-buzz/actions/workflows/checks.yml)
 [![python](https://img.shields.io/badge/python-3.11%2B-000000?style=flat-square&labelColor=000000&color=ff0000)](pyproject.toml)
 [![nostr](https://img.shields.io/badge/nostr-NIP--01%20%C2%B7%20NIP--19%20%C2%B7%20NIP--29%20%C2%B7%20NIP--FI-000000?style=flat-square&labelColor=000000&color=ff0000)](legends_buzz/api.py)
-[![domains](https://img.shields.io/badge/router-26%20domains%20%C2%B7%20108%20subcommands-000000?style=flat-square&labelColor=000000&color=ff0000)](legends_buzz/mcp_map.py)
+[![domains](https://img.shields.io/badge/router-28%20domains%20%C2%B7%20134%20subcommands-000000?style=flat-square&labelColor=000000&color=ff0000)](legends_buzz/mcp_map.py)
 [![license](https://img.shields.io/github/license/avalonreset/legends-buzz?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
-**Zero-dependency Block Buzz Nostr relay messaging, NIP-01/NIP-19 secp256k1 key hygiene, 6-surface relay health audit, and hash-locked publishing CLI (`legends-buzz`) for coding agents: route all 26 Block Buzz domains and 108 subcommands without an ambient MCP daemon, diagnose NIP-OA vs NIP-FI channel membership 403s, reconstruct connected `kind:9` reply threads, inspect untrusted media across five security gates, and attach operational relay runbooks to [`legends-empire`](https://github.com/avalonreset/legends-empire).**
+**Zero-dependency Block Buzz Nostr relay messaging, NIP-01/NIP-19 secp256k1 key hygiene, NIP-29 pinning/subgroup/invite diagnostics, 6-surface relay health audit, and hash-locked publishing CLI (`legends-buzz`) for coding agents: route all 28 Block Buzz domains and 134 subcommands without an ambient MCP daemon, diagnose NIP-OA vs NIP-FI channel membership 403s, reconstruct connected `kind:9` reply threads, inspect untrusted media across five security gates, and attach operational relay runbooks to [`legends-empire`](https://github.com/avalonreset/legends-empire).**
 
 ![Agent Handoff](assets/cards/r1/slot-1-agent-handoff.svg)
 
@@ -24,7 +24,7 @@ Install or update legends-buzz via cto-legends (https://github.com/avalonreset/c
 
 Teams and coding agents deploying or automating self-hosted [Block Buzz](https://github.com/block/buzz) and [Block Buzz App](https://github.com/block/buzz-app) Nostr relays run into four operational traps:
 
-1. **Ambient MCP daemon overhead and secret key sprawl:** Loading a persistent 30-tool chat MCP server per repository burns thousands of startup context tokens, duplicates Nostr private key state across background processes, and breaks when switching relays. Meanwhile, the native `buzz` CLI already exposes all 26 command domains and 108 subcommands with token-compact `--format agent` output.
+1. **Ambient MCP daemon overhead and secret key sprawl:** Loading a persistent chat MCP server (`buzz-dev-mcp` or `buzz-native`) per repository burns startup context tokens, duplicates Nostr private key state across background processes, and breaks when switching relays. Meanwhile, the native `buzz` CLI already exposes all 28 command domains and 134 subcommands (including `raw` Nostr queries/publishes and `channel_templates`) with token-compact `--format agent` output.
 2. **Residual HTTP `403` on private channels despite valid cryptographic auth:** A valid `BUZZ_PRIVATE_KEY` (`NIP-OA` / `NIP-42`) passes cryptographic verification while `/_readiness` and `/health` return `200 OK`, yet channel reads fail with exit code `3` (`403 relay_membership_required`) when a relay admin's pubkey is missing from the per-channel `NIP-FI` (`kind:39002`) member list or has not redeemed an `/invite/<token>` onboarding link.
 3. **Windows NTFS `Buzz.exe` vs `buzz.exe` binary collisions:** When the Tauri GUI desktop app (`Buzz.exe`, `IMAGE_SUBSYSTEM_WINDOWS_GUI`) and the headless Rust CLI (`buzz.exe`, `IMAGE_SUBSYSTEM_WINDOWS_CUI`) share a case-insensitive Windows NTFS directory, installing the desktop client overwrites the CLI binary and causes automated agent calls to pop open a GUI window and hang.
 4. **Floating `:latest` container downgrades and untrusted channel attachments:** Pulling floating `ghcr.io/block/buzz:latest` images against a PostgreSQL 17 database with newer SQLx migrations causes `buzz-relay` to crash-loop with `MigrateError::VersionMissing`, while opening raw channel attachments without `imeta` hash binding or XML/ZIP guards exposes agents to spoofed payloads.
@@ -41,22 +41,23 @@ Once [`cto-legends`](https://github.com/avalonreset/cto-legends) is installed, y
 
 ![How zero-daemon Nostr routing and hash-locked relay gates work](assets/cards/r1/slot-4-buzz-architecture.svg)
 
-### 1. BIP-173 Bech32 key hygiene, Windows PE CUI guard, and 26-domain CLI router
+### 1. BIP-173 Bech32 key hygiene, Windows PE CUI guard, and 28-domain CLI router
 
 Before invoking a single relay operation, `legends-buzz` enforces strict local credential, binary, and routing boundaries:
 
 - **Full BIP-173 Bech32 and hex64 key validation with automatic output scrubbing:** `classify_key()` and `normalize_pubkey()` validate mixed-case rules, exact 63-character lengths, BIP-173 polymod checksums, and 64-character hex public keys (`nsec1...`, `npub1...`, and `hex64`). Secret keys (`BUZZ_PRIVATE_KEY`, `BUZZ_NSEC`, `BUZZ_PRIVATE_KEY_HEX`) and federated identity tokens (`BUZZ_FEDERATED_IDENTITY_TOKEN`) are passed strictly via child process environment variables (`shell=False`), never via CLI flags, and `scrub_secrets()` redacts them from all stdout, stderr, and error traces.
 - **Pre-resolve symlink refusal and Windows PE subsystem verification (`legends_buzz/desktop.py`):** Before executing `buzz.exe` on Windows, `legends-buzz` inspects the Portable Executable Optional Header `Subsystem` field. If a binary reports `IMAGE_SUBSYSTEM_WINDOWS_GUI` (`2`) instead of `IMAGE_SUBSYSTEM_WINDOWS_CUI` (`3`), `legends-buzz` refuses to launch the GUI executable, falls back to `bin\buzz.exe`, and flags `ntfs_buzz_exe_case_collision` in `desktop-audit` and `doctor`.
 
-### 2. The 12-workflow `legends-buzz` CLI surface
+### 2. The `legends-buzz` CLI surface and machine-readable `routes.json`
 
-Every subcommand in `legends-buzz` emits deterministic JSON (`--json`) or Markdown (`--format markdown`) with canonical channel UUID and 64-character hex event validation to prevent subprocess option injection:
+Every subcommand in `legends-buzz` (cataloged with safety classes in [routes.json](routes.json)) emits deterministic JSON (`--json`) or Markdown (`--format markdown`) with canonical channel UUID and 64-character hex event validation to prevent subprocess option injection:
 
 | Surface | `legends-buzz` Subcommands | What It Does |
 | :--- | :--- | :--- |
-| **Runtime, Grammar & PE Audit** | `doctor`, `resources`, `cli-inventory`, `desktop-audit` | Verifies Python 3.11+ readiness, packaged knowledge-pack hashes, installed `buzz` CLI grammar (`--format agent` and `NIP-FI` support), Windows PE CUI vs GUI headers, and embedded WebView assets. |
-| **26-Domain MCP-to-CLI Router** | `mcp-map [--domain <d>] [--intent <q>]` | Maps all 26 Block Buzz command domains and 108 subcommands (`messages`, `channels`, `projects`, `repos`, `mem`, `sidebar`, `huddles`, `moderation`, `workflows`, `notes`) to exact `buzz` CLI calls (`--format agent`) and exit codes (`0..5`). |
-| **6-Surface SSRF-Guarded Probe** | `relay-probe --relay <url>` | Pinned-IP HTTPS/WSS probe verifying `/_readiness`, `/health`, NIP-11 relay metadata (`Accept: application/nostr+json`), Tauri WebView CORS (`Origin: tauri://localhost`), `/invite/*` CSP onboarding edge, and `/pair` RFC 6455 WebSocket `101 Switching Protocols` (`buzz-pair-relay`) without following redirects. |
+| **Runtime, Grammar & PE Audit** | `doctor`, `resources`, `cli-inventory`, `desktop-audit` | Verifies Python 3.11+ readiness, packaged knowledge-pack hashes, installed `buzz` CLI grammar (`--format agent`, `NIP-FI`, `raw`, and `channel_templates` support), Windows PE CUI vs GUI headers, embedded WebView assets, and `native-mcp-client.mjs` presence. |
+| **28-Domain MCP-to-CLI Router** | `mcp-map [--domain <d>] [--intent <q>]` | Maps all 28 Block Buzz command domains and 134 subcommands (`messages`, `channels`, `projects`, `repos`, `mem`, `sidebar`, `huddles`, `moderation`, `workflows`, `notes`, `raw`, `channel_templates`) to exact `buzz` CLI calls (`--format agent`), exit codes (`0..5`), and contrasts `buzz-dev-mcp` and `buzz-native`. |
+| **NIP-29 Protocol Inspector** | `nip29-inspect [--invite-uri U \| --event-json J]` | Validates `kind:9010` (`update-pin-list`) and `kind:39005` (`e`/`a` pin lists), `kind:39000`/`kind:9002` subgroup `parent`/`child` trees (cycles and asymmetries), `banner` URLs, `hidden` visibility semantics, and `naddr1...?invite=<code>` URIs for `kind:9021` join requests. |
+| **6-Surface SSRF-Guarded Probe** | `relay-probe --relay <url>` | Pinned-IP HTTPS/WSS probe verifying `/_readiness`, `/health`, NIP-11 relay metadata (`Accept: application/nostr+json`, including `nip29.subgroups`), Tauri WebView CORS (`Origin: tauri://localhost`), `/invite/*` CSP onboarding edge, and `/pair` RFC 6455 WebSocket `101 Switching Protocols` (`buzz-pair-relay`) without following redirects. |
 | **Membership & Owner Governance** | `membership-check`, `owner-access-audit` | Distinguishes active `member` access from `residual_403` (`relay_membership_required` needing `/invite/<token>`) and `nip_fi_required`, and audits explicit `owner`/`admin` role coverage across visible channels using Bech32 `npub1...` or 64-character hex pubkeys. |
 | **Channel Snapshots & `kind:9` Threads** | `channel-snapshot`, `thread-context` | Captures channel metadata, member rosters, collaborative Markdown canvases, and recent messages, or walks Nostr `kind:9` `["e", "<parent_id>"]` reply tags to isolate the exact connected conversation component without unrelated shared-channel chatter. |
 | **5-Gate Zero-Trust Media Inspector** | `media-inspect` | Verifies same-relay HTTPS origin, `/media/<64hex>` path binding, event NIP-92 `imeta` tag binding, SHA-256 digest, and magic bytes before bounded `.docx`/`.xlsx`/`.csv`/`.json`/`.md` extraction with full-buffer Expat XXE and zip-bomb stream ceilings. |
@@ -65,7 +66,7 @@ Every subcommand in `legends-buzz` emits deterministic JSON (`--json`) or Markdo
 ### 3. Production relay blueprints and attachable `legends-empire` knowledge pack
 
 - **9 production relay and ACP agent blueprints (`legends-buzz blueprint`):** Emit ready-to-review configurations for `docker-compose-traefik`, `docker-compose-caddy`, `mobile-invite-edge`, `postgres-migration-49-60-preflight`, `stage-upgrade-verify`, `acp-subscription-agent`, `isolated-subscription-acp-launcher`, `durable-bridge-guard`, and `systemd-alert-timer`.
-- **Attachable [`legends-empire`](https://github.com/avalonreset/legends-empire) knowledge pack (`knowledge/buzz/pack.json`):** Ships with a `legends.knowledge-pack/v1` operational library and [wiki/index.md](wiki/index.md) covering 26-domain CLI routing, `NIP-OA` vs `NIP-FI` identity troubleshooting, zero-downtime Postgres 17 relay upgrades, and private operation receipt templates ([templates/private-operation-receipt.md](templates/private-operation-receipt.md)).
+- **Attachable [`legends-empire`](https://github.com/avalonreset/legends-empire) knowledge pack (`knowledge/buzz/pack.json`):** Ships with a `legends.knowledge-pack/v1` operational library and [wiki/index.md](wiki/index.md) covering 28-domain CLI routing, NIP-29 pinning/subgroups/invites, `NIP-OA` vs `NIP-FI` identity troubleshooting, zero-downtime Postgres 17 relay upgrades, and private operation receipt templates ([templates/private-operation-receipt.md](templates/private-operation-receipt.md)).
 
 ## Ad-hoc relay scripts vs `legends-buzz`
 
@@ -80,10 +81,11 @@ legends-buzz resources --json
 legends-buzz cli-inventory --json
 legends-buzz desktop-audit --json
 
-# 2. Query the 26-domain / 108-subcommand MCP-to-CLI router
+# 2. Query the 28-domain / 134-subcommand MCP-to-CLI router and inspect NIP-29 invites/events
 legends-buzz mcp-map --intent "unread channels and thread replies"
+legends-buzz mcp-map --domain raw --format markdown
 legends-buzz mcp-map --domain projects --format markdown
-legends-buzz mcp-map --domain mem --format markdown
+legends-buzz nip29-inspect --invite-uri "naddr1...?invite=<invite-code>"
 
 # 3. Probe all 6 relay surfaces and check authenticated channel membership
 legends-buzz relay-probe --relay https://buzz.example.com --json
@@ -151,7 +153,8 @@ Operator / Agent
   -> Guaranteed finally: cleanup delete + attachable legends-empire knowledge pack
 ```
 
-- `legends_buzz/`: Zero-dependency Python 3.11+ CLI (`cli.py`), SSRF-hardened relay probes and 5-gate media inspector (`api.py`), 26-domain MCP-to-CLI reference router (`mcp_map.py`), Windows PE and WebView asset auditor (`desktop.py`), 9 production blueprints (`blueprints.py`), and packaged resource resolver (`resources.py`).
+- `legends_buzz/`: Zero-dependency Python 3.11+ CLI (`cli.py`), SSRF-hardened relay probes and 5-gate media inspector (`api.py`), NIP-29 pinning/subgroup/invite parsers (`nip29.py`), 28-domain MCP-to-CLI reference router (`mcp_map.py`), Windows PE and WebView asset auditor (`desktop.py`), 9 production blueprints (`blueprints.py`), and packaged resource resolver (`resources.py`).
+- `routes.json`: Machine-readable command catalog with `read_only`, `preview`, and `mutation` safety classes.
 - `wiki/` and `knowledge/buzz/`: Source-cited Block Buzz and Nostr NIP-29/NIP-OA/NIP-FI runbooks and attachable [`legends-empire`](https://github.com/avalonreset/legends-empire) knowledge pack.
 - `docs/`: [Agent Operating Recipe](docs/AGENT-RECIPE.md), [Knowledge Pack & Empire Attachment Guide](docs/KNOWLEDGE-PACK.md), and [Release & Verification Procedure](docs/RELEASE.md).
 
@@ -160,7 +163,7 @@ python -m unittest discover -s tests -v
 python scripts/check_release.py
 ```
 
-- **Do I need an ambient MCP daemon to let AI agents use Block Buzz?** No. The standalone `buzz` CLI natively supports all 26 command domains and 108 subcommands with `--format agent` (stripping 64-byte Schnorr signatures and `NIP-OA` auth boilerplate while folding `NIP-10` thread markers into `reply_to` and `thread_root`). `legends-buzz mcp-map` gives any agent instant lookup of exact CLI syntax and exit code semantics (`0..5`).
+- **Do I need an ambient MCP daemon to let AI agents use Block Buzz?** No. While upstream ships `buzz-dev-mcp` and `buzz-native`, the standalone `buzz` CLI natively supports all 28 command domains and 134 subcommands with `--format agent` (stripping 64-byte Schnorr signatures and `NIP-OA` auth boilerplate while folding `NIP-10` thread markers into `reply_to` and `thread_root`). `legends-buzz mcp-map` gives any agent instant lookup of exact CLI syntax and exit code semantics (`0..5`).
 - **How does `legends-buzz` prevent the Windows `Buzz.exe` vs `buzz.exe` collision?** Before invoking `buzz.exe` on Windows, `legends-buzz` inspects its Portable Executable Optional Header `Subsystem` field and refuses to execute `IMAGE_SUBSYSTEM_WINDOWS_GUI` (`2`) binaries as a CLI subprocess.
 
 </details>

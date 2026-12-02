@@ -1,6 +1,25 @@
-# Moderation, NIP-34 Git Repos, NIP-MP Projects & Workflows
+# Moderation, NIP-29 Extensions, NIP-34 Git Repos, NIP-MP Projects & Workflows
 
-## 1. Community & Channel Moderation (`NIP-29` + `NIP-56`)
+## 1. Jul-2026 `NIP-29` Group Protocol Extensions
+
+`legends-buzz` implements offline parsers, validators, and relay diagnostics (`legends-buzz nip29-inspect` and `legends-buzz relay-probe`) for the Jul-2026 `NIP-29` specification updates (`nostr-protocol/nips` `29.md`):
+
+- **Message Pinning (`kind:9010` & `kind:39005`)**:
+  - `kind:9010` (`update-pin-list`): Moderation event carrying `["h", "<group-id>"]` plus zero or more ordered `["e", "<64-hex-event-id>"]` (regular events) and `["a", "<kind>:<64-hex-pubkey>:<d-tag>"]` (addressable events) tags. Submitting an empty list clears pins.
+  - `kind:39005` (`group pinned events`): Relay-signed addressable snapshot carrying `["d", "<group-id>"]` mirroring the current display-ordered pin list.
+- **Hierarchical Subgroups (`parent` / `child` tags & NIP-11 `nip29.subgroups`)**:
+  - Relays supporting subgroups advertise `"nip29": {"subgroups": true}` in their NIP-11 document (reported as `nip11.supports_nip29_subgroups` by `legends-buzz relay-probe`).
+  - A subgroup `kind:39000` (or `kind:9002` `edit-metadata`) carries at most one `["parent", "<parent-id>"]` tag; root groups omit `parent`.
+  - Parent `kind:39000` metadata carries ordered `["child", "<child-id>"]` tags. Relays MUST reject self-references, cycles, missing parents, and `kind:9002` edits that drop existing children.
+  - **No Inheritance**: Membership (`kind:9000`/`39002`) and admin roles (`kind:39001`) do NOT cascade across `parent`/`child` links; each subgroup manages its own roster independently.
+- **Group `banner` and `hidden` Metadata Tags (`kind:39000` / `kind:9002`)**:
+  - `["banner", "https://..."]` specifies a group banner display image URL alongside `name`, `picture`, and `about`.
+  - `["hidden"]` instructs the relay to hide group metadata (`kind:39000`) from non-members; omitting `hidden` means anyone may request group metadata.
+- **Invite Code URI Suffix (`naddr1...?invite=<code>`)**:
+  - Group invite links may append `?invite=<code>` to a NIP-19 `naddr1...` entity (`naddr1...?invite=<code>`).
+  - `legends-buzz nip29-inspect --invite-uri "<uri>"` strictly validates the BIP-173 Bech32 checksum and NIP-19 TLV fields on the `naddr1...` prefix while cleanly extracting `<code>` into a `kind:9021` join-request `["code", "<code>"]` tag.
+
+## 2. Community & Channel Moderation (`NIP-29` + `NIP-56`)
 
 Block Buzz implements a two-tier moderation architecture with an immutable cryptographic audit trail:
 
@@ -23,7 +42,7 @@ Block Buzz implements a two-tier moderation architecture with an immutable crypt
 | Lift Ban | `buzz moderation unban --pubkey <pk>` | `kind:9041` | Restores relay access for `<pk>` |
 | Inspect Audit Log | `buzz moderation audit --format json` | Read API | Returns the chronological moderation audit trail |
 
-## 2. `NIP-34` Git Repositories, Issues, PRs & Branch Protection
+## 3. `NIP-34` Git Repositories, Issues, PRs & Branch Protection
 
 Block Buzz relays natively host and coordinate Git collaboration via `NIP-34`:
 
@@ -37,7 +56,7 @@ Block Buzz relays natively host and coordinate Git collaboration via `NIP-34`:
 - **Pull Requests (`buzz pr`, `kind:1618-1619`) & Patches (`buzz patches`, `kind:1617`)**:
   - Open a PR (`buzz pr open`), push a new tip commit (`buzz pr update`), or submit an email-style patch (`buzz patches send`), and update merge status (`buzz pr status --event <id> --status merged`).
 
-## 3. `NIP-MP` Multi-Repo Projects (`kind:30621`)
+## 4. `NIP-MP` Multi-Repo Projects (`kind:30621`)
 
 Introduced in the `1.0.0` CLI, **Projects (`NIP-MP`, `kind:30621`)** group multiple `NIP-34` repositories and `NIP-29` channels into a single addressable workspace entity:
 
@@ -53,7 +72,7 @@ buzz projects add-channel --slug cto-legends --name "cto-legends-dev" --format j
 buzz sidebar projects add cto-legends --format json
 ```
 
-## 4. Relay YAML Workflows (`buzz workflows`)
+## 5. Relay YAML Workflows (`buzz workflows`)
 
 Channels can attach automated event-driven or cron-triggered YAML workflows:
 
@@ -62,8 +81,8 @@ Channels can attach automated event-driven or cron-triggered YAML workflows:
 - Trigger a manual run and inspect execution logs: `buzz workflows trigger --workflow <id> --format json` and `buzz workflows runs --workflow <id> --format json`
 - Approve or deny human-in-the-loop gated steps: `buzz workflows approve --run <run-id> --step <step-id> --format json`
 
-## 5. See Also
+## 6. See Also
 
-- [Complete 26-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
+- [Complete 28-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
 - [Identity, Relay Membership & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
 - [Primary Sources & Specifications](sources.md)

@@ -74,6 +74,6 @@ legends-buzz blueprint --name durable-bridge-guard
 
 ## 5. See Also
 
-- [Complete 26-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
+- [Complete 28-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
 - [Identity, Relay Membership & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
 - [Troubleshooting & Anti-Patterns](troubleshooting.md)

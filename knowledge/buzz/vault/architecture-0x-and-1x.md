@@ -6,19 +6,20 @@ Block Buzz is maintained across two open-source repositories under the `block` G
 
 | Repository | Scope | Latest Reference Release | Tauri Bundle Identifier |
 | --- | --- | --- | --- |
-| [`block/buzz`](https://github.com/block/buzz) | Relay (`buzz-relay`), CLI (`buzz-cli`), Mobile (`mobile/`), Agent Harnesses (`buzz-acp`, `buzz-agent`), SQLx Migrations (`migrations/`), NIP Specifications (`docs/nips/`), and the Buzz `0.X` Desktop App (`desktop/`) | `desktop-v0.5.28` (`f87c10895`) | `xyz.block.buzz.app` |
-| [`block/buzz-app`](https://github.com/block/buzz-app) | Next-generation Buzz `1.0` Desktop & Web Application adding the `buzzodz` plugin runtime, `buzz-agent-controller`, `buzz-ifc` Information Flow Control, `nsec-backup`, and `NIP-AB` pairing | `v1.0.0` (`4fb386b0b`) | `xyz.block.buzz.desktop` |
+| [`block/buzz`](https://github.com/block/buzz) | Relay (`buzz-relay`), CLI (`buzz-cli` incl. `raw` and `channel_templates`), dev MCP (`crates/buzz-dev-mcp`, `rmcp 3.4.1`), Mobile (`mobile/`), Agent Harnesses (`buzz-acp`, `buzz-agent`), SQLx Migrations (`migrations/`), 23 Block NIP Specifications (`docs/nips/`), and the Buzz `0.X` Desktop App (`desktop/`) | `desktop-v0.5.30` (upgraded from `desktop-v0.5.28`) | `xyz.block.buzz.app` |
+| [`block/buzz-app`](https://github.com/block/buzz-app) | Next-generation Buzz `1.0` Desktop & Web Application adding the `buzzodz` plugin runtime, `buzz-agent-controller`, `buzz-ifc` Information Flow Control, `nsec-backup`, `NIP-AB` pairing, and official `buzz-native` MCP (`.mcp.json` -> `bin/node scripts/native-mcp-client.mjs`) | `v1.0.11` (stable; upgraded from `v1.0.0`) | `xyz.block.buzz.desktop` |
 
 ## 2. Critical Windows NTFS `Buzz.exe` vs `buzz.exe` Case-Insensitive Collision
 
 On Windows NTFS (which is case-insensitive by default), the packaging layout changed between Buzz `0.5.x` and Buzz `1.0.0`:
 
-- **Buzz `0.5.28` (`Buzz_0.5.28_x64-setup_alpha-unsigned.exe`)**:
+- **Buzz `0.5.x` (`desktop-v0.5.28` .. `desktop-v0.5.30`)**:
   - GUI application: `%LOCALAPPDATA%\Programs\Buzz\buzz-desktop.exe` (PE subsystem `IMAGE_SUBSYSTEM_WINDOWS_GUI = 2`)
   - CLI binary: `%LOCALAPPDATA%\Programs\Buzz\buzz.exe` (PE subsystem `IMAGE_SUBSYSTEM_WINDOWS_CUI = 3`)
-- **Buzz `1.0.0` (`Buzz_1.0.0_x64_unsigned.exe`)**:
-  - GUI application: `%LOCALAPPDATA%\Programs\Buzz\Buzz.exe` (148 MB GUI binary, PE subsystem `IMAGE_SUBSYSTEM_WINDOWS_GUI = 2`)
+- **Buzz `1.0.x` (`v1.0.0` .. `v1.0.11`, `block/buzz-app`)**:
+  - GUI application: `%LOCALAPPDATA%\Programs\Buzz\Buzz.exe` (GUI binary, PE subsystem `IMAGE_SUBSYSTEM_WINDOWS_GUI = 2`)
   - CLI binary: `%LOCALAPPDATA%\Programs\Buzz\bin\buzz.exe` (PE subsystem `IMAGE_SUBSYSTEM_WINDOWS_CUI = 3`)
+  - Official native MCP bridge: `.mcp.json` configures `buzz-native` via `bin/node scripts/native-mcp-client.mjs` for Desktop-coupled MCP clients.
 
 ### Why This Matters for AI Agents and Operators
 
@@ -40,8 +41,16 @@ When building `buzz-desktop.exe` from source on Windows (for example to apply cu
 - If `cargo build --release` is run against an unbuilt or cleaned frontend directory, Rust compiles a valid ~15 MB GUI binary containing zero embedded WebView assets (`has_index_html = false`, `asset_count = 0`), resulting in a blank white window at launch (first observed in `0.5.22`).
 - `legends-buzz desktop-audit` scans the compiled executable for `index.html` and hashed `assets/...` bundle entries (expecting 200+ embedded assets in `1.0.0` and 480+ embedded assets in `0.5.28`) before the binary is promoted.
 
-## 4. See Also
+## 4. Official Upstream MCP Surfaces (`buzz-dev-mcp` vs `buzz-native` vs Zero-Daemon CLI)
+
+Block Buzz exposes two official MCP surfaces upstream in addition to the standalone CLI:
+
+1. **`buzz-dev-mcp` (`block/buzz`, `crates/buzz-dev-mcp`, built on `rmcp 3.4.1`)**: Rust MCP server targeting relay and developer automation flows.
+2. **`buzz-native` (`block/buzz-app`, `.mcp.json` -> `bin/node scripts/native-mcp-client.mjs`)**: Node stdio MCP bridge connecting desktop-attached agents directly to a running Buzz `1.0.x` Desktop instance (`legends-buzz desktop-audit` detects `scripts/native-mcp-client.mjs` presence).
+3. **Zero-Daemon `buzz` CLI (`legends-buzz mcp-map`)**: Preferred for headless coding agents and multi-relay operators because it avoids ambient MCP process overhead, supports `--format agent`, and passes `BUZZ_PRIVATE_KEY` per subprocess without persistent token sprawl.
+
+## 5. See Also
 
 - [Overview & System Architecture](overview.md)
-- [Complete 25-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
+- [Complete 28-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
 - [Troubleshooting & Anti-Patterns](troubleshooting.md)

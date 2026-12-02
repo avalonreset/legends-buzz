@@ -1,7 +1,31 @@
-"""Complete 26-domain / 108-subcommand MCP-to-CLI reference map and intent router for Block Buzz."""
+"""Complete MCP-to-CLI reference map, official MCP surface contrast, and intent router for Block Buzz."""
 from __future__ import annotations
 
 from typing import Any
+
+OFFICIAL_MCP_SURFACES: list[dict[str, str]] = [
+    {
+        "name": "buzz-dev-mcp",
+        "repo": "block/buzz",
+        "location": "crates/buzz-dev-mcp",
+        "transport": "Rust rmcp (3.4.1) MCP server",
+        "notes": "Upstream relay/dev MCP server exposing Buzz relay operations; requires a running MCP server process.",
+    },
+    {
+        "name": "buzz-native",
+        "repo": "block/buzz-app",
+        "location": ".mcp.json -> bin/node scripts/native-mcp-client.mjs",
+        "transport": "Node stdio MCP bridge to Buzz Desktop 1.0",
+        "notes": "Official Buzz Desktop 1.0 native MCP client bridge defined in block/buzz-app .mcp.json.",
+    },
+    {
+        "name": "buzz-cli (zero-daemon)",
+        "repo": "block/buzz",
+        "location": "crates/buzz-cli (bundled as bin/buzz in block/buzz-app)",
+        "transport": "Direct subprocess CLI (--format agent|json|compact, exit codes 0..5)",
+        "notes": "Preferred zero-daemon route in legends-buzz: avoids ambient MCP token overhead and multi-relay key sprawl.",
+    },
+]
 
 EXIT_CODES: dict[int, dict[str, str]] = {
     0: {
@@ -257,9 +281,9 @@ MCP_DOMAINS: list[dict[str, Any]] = [
             {
                 "name": "create",
                 "mcp_tool": "buzz_channels_create",
-                "syntax": "buzz --format json channels create --name <name> [--visibility open|private]",
+                "syntax": "buzz --format json channels create --name <name> [--visibility open|private] [--template <name>] [--templates-file <path>]",
                 "mutates": True,
-                "notes": "Creates a new NIP-29 channel.",
+                "notes": "Creates a new NIP-29 channel, optionally applying a Desktop channel template.",
             },
             {
                 "name": "update",
@@ -901,9 +925,9 @@ MCP_DOMAINS: list[dict[str, Any]] = [
             {
                 "name": "add-channel",
                 "mcp_tool": "buzz_projects_add_channel",
-                "syntax": "buzz --format json projects add-channel --slug <slug> --name <channel-name>",
+                "syntax": "buzz --format json projects add-channel --slug <slug> --name <channel-name> [--template <name>]",
                 "mutates": True,
-                "notes": "Drafts a project-linked channel for owner review in Buzz Desktop.",
+                "notes": "Drafts a project-linked channel for owner review in Buzz Desktop, optionally using a Desktop channel template.",
             },
             {
                 "name": "remove-repo",
@@ -1247,11 +1271,67 @@ MCP_DOMAINS: list[dict[str, Any]] = [
             },
         ],
     },
+    {
+        "domain": "raw",
+        "introduced": "1.0.0",
+        "nips": ["NIP-01", "NIP-29", "NIP-OA", "NIP-FI"],
+        "summary": "Catch-all escape hatch to query any Nostr filter or sign and publish arbitrary events (including NIP-29 kind:9010 pin updates, kind:39005 pin snapshots, and kind:9021 invite join requests).",
+        "keywords": ["raw", "query", "publish", "filter", "event-json", "9010", "39005", "9021", "subgroup", "pin", "escape hatch"],
+        "subcommands": [
+            {
+                "name": "query",
+                "mcp_tool": "buzz_raw_query",
+                "syntax": "buzz --format json raw query '<filter-json-or-dash>'",
+                "mutates": False,
+                "notes": "Executes one Nostr filter object or an array of filters via POST /query using CLI credentials and NIP-OA/NIP-FI auth (pass '-' to read from stdin).",
+            },
+            {
+                "name": "publish",
+                "mcp_tool": "buzz_raw_publish",
+                "syntax": "buzz --format json raw publish (--kind <u16> [--tag '<json-array>'...] [--content <text>] | --event-json '<json-or-dash>')",
+                "mutates": True,
+                "notes": "Builds, signs, and publishes any Nostr event with CLI credentials; rejects manual auth tags and kind:1059 gift wraps.",
+            },
+        ],
+    },
+    {
+        "domain": "channel_templates",
+        "introduced": "1.0.0",
+        "nips": ["NIP-29", "NIP-IA"],
+        "summary": "Desktop-local channel template loader (`<app-data>/xyz.block.buzz.app/templates/channel-templates.json`) used by `channels create --template` and `projects add-channel --template` to apply preset channel types, canvases, and agent rosters.",
+        "keywords": ["channel_templates", "channel-templates", "template", "templates-file", "roster", "persona", "preset"],
+        "subcommands": [
+            {
+                "name": "apply-channel",
+                "mcp_tool": "buzz_channel_templates_apply",
+                "syntax": "buzz --format json channels create --name <name> --template <template-name> [--templates-file <path>]",
+                "mutates": True,
+                "notes": "Resolves a named template from Desktop channel-templates.json (or --templates-file) when creating a channel.",
+            },
+            {
+                "name": "apply-project-channel",
+                "mcp_tool": "buzz_channel_templates_project_channel",
+                "syntax": "buzz --format json projects add-channel --slug <slug> --name <channel-name> --template <template-name>",
+                "mutates": True,
+                "notes": "Applies a named Desktop channel template when drafting a new NIP-MP project-linked channel.",
+            },
+        ],
+    },
 ]
 
 
+def mcp_domain_count() -> int:
+    """Return the exact number of cataloged Buzz CLI command domains."""
+    return len(MCP_DOMAINS)
+
+
+def mcp_subcommand_count() -> int:
+    """Return the exact number of cataloged Buzz CLI subcommands across all domains."""
+    return sum(len(item["subcommands"]) for item in MCP_DOMAINS)
+
+
 def query_mcp_map(domain: str | None = None, intent: str | None = None) -> dict[str, Any]:
-    """Filter the 26-domain MCP-to-CLI reference map by domain name or free-text intent."""
+    """Filter the MCP-to-CLI reference map by domain name or free-text intent."""
     domains = MCP_DOMAINS
     if domain:
         needle = domain.strip().lower()
@@ -1285,8 +1365,11 @@ def query_mcp_map(domain: str | None = None, intent: str | None = None) -> dict[
         "schema": "legends-buzz.mcp-map/v1",
         "domain_count": len(domains),
         "subcommand_count": total_subcommands,
+        "catalog_domain_count": mcp_domain_count(),
+        "catalog_subcommand_count": mcp_subcommand_count(),
         "filter_domain": domain,
         "filter_intent": intent,
+        "official_mcp_surfaces": OFFICIAL_MCP_SURFACES,
         "global_agent_flags": GLOBAL_AGENT_FLAGS,
         "environment_variables": ENV_VARS,
         "exit_codes": EXIT_CODES,
@@ -1331,6 +1414,21 @@ def render_mcp_map_markdown(payload: dict[str, Any]) -> str:
     )
     for code, meta in sorted(payload["exit_codes"].items(), key=lambda pair: int(pair[0])):
         lines.append(f"| `{code}` | `{meta['name']}` | {meta['meaning']} | {meta['agent_action']} |")
+
+    surfaces = payload.get("official_mcp_surfaces") or OFFICIAL_MCP_SURFACES
+    lines.extend(
+        [
+            "",
+            "## Official Upstream MCP Surfaces vs Zero-Daemon CLI",
+            "",
+            "| Surface | Repository | Location | Transport | Notes |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+    )
+    for surf in surfaces:
+        lines.append(
+            f"| `{surf['name']}` | `{surf['repo']}` | `{surf['location']}` | {surf['transport']} | {surf['notes']} |"
+        )
 
     lines.extend(["", "## Command Domains", ""])
     for item in payload["domains"]:

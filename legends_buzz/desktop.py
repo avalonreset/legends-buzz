@@ -203,8 +203,8 @@ def audit_desktop_install(
                 "code": "ntfs_buzz_exe_case_collision",
                 "message": (
                     "Root buzz.exe/Buzz.exe has PE subsystem WINDOWS_GUI (2) instead of WINDOWS_CUI (3). "
-                    "On Windows NTFS (case-insensitive), installing Buzz 1.0.0 directly into Programs\\Buzz "
-                    "overwrites the CLI buzz.exe with the 148 MB GUI Buzz.exe binary. Use bin\\buzz.exe for CLI "
+                    "On Windows NTFS (case-insensitive), installing Buzz 1.0.x (block/buzz-app) directly into Programs\\Buzz "
+                    "overwrites the CLI buzz.exe with the GUI Buzz.exe binary. Use bin\\buzz.exe for CLI "
                     "automation or restore a CUI buzz.exe at the install root and place Buzz 1.0 GUI in Programs\\Buzz-1.0."
                 ),
             }
@@ -237,6 +237,9 @@ def audit_desktop_install(
             }
         )
 
+    native_mcp_script = root / "scripts" / "native-mcp-client.mjs"
+    native_mcp_detected = native_mcp_script.is_file() and not native_mcp_script.is_symlink()
+
     healthy = not any(item["severity"] == "critical" for item in findings) and bool(binaries)
     return {
         "schema": "legends-buzz.desktop-audit/v1",
@@ -245,6 +248,7 @@ def audit_desktop_install(
         "ok": healthy,
         "healthy": healthy,
         "ntfs_case_collision_detected": ntfs_case_collision,
+        "native_mcp_client_detected": native_mcp_detected,
         "binaries": binaries,
         "findings": findings,
     }

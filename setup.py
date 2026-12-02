@@ -16,6 +16,7 @@ MIRROR_FILES = [
     "AGENTS.md",
     "SECURITY.md",
     "CHANGELOG.md",
+    "routes.json",
 ]
 MIRROR_DIRS = ["docs", "knowledge", "skills", "wiki", "references", "templates", "assets"]
 MIRROR_SUFFIXES = {".md", ".json", ".png", ".webp", ".svg"}

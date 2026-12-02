@@ -2,6 +2,21 @@
 
 All notable changes to `legends-buzz` are documented in this file.
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- **Jul-2026 NIP-29 Protocol Extensions (`legends_buzz/nip29.py`, `legends-buzz nip29-inspect`, `relay-probe`)**:
+  - Message pinning parsers, validators, and event builders for moderation `kind:9010` (`update-pin-list`) and relay-signed `kind:39005` (`group pinned events`), supporting both regular `e` tags (64-hex event IDs) and addressable `a` tags (`<kind>:<64-hex-pubkey>:<d-tag>`).
+  - Hierarchical subgroup metadata support (`parent` and ordered `child` tags on `kind:39000` / `kind:9002`), subgroup tree assembly (`build_subgroup_tree`) with cycle, dangling-parent, and asymmetry diagnostics, and NIP-11 `nip29.subgroups` capability reporting in `relay-probe`.
+  - Group display and visibility metadata validation for `banner` URLs and `hidden` tag semantics on `kind:39000` / `kind:9002`.
+  - Strict NIP-29 invite URI suffix parsing (`parse_nip29_invite_uri` / `encode_naddr` / `build_join_request_event`) for `naddr1...?invite=<code>`, preserving full BIP-173 Bech32 and NIP-19 TLV validation on the `naddr1...` prefix while cleanly extracting `code` for `kind:9021` join requests.
+- **Machine-Readable `routes.json`**: Added `routes.json` (`legends.routes/v1`) at repository root (and mirrored into wheel `_data`) covering all `legends-buzz` CLI commands with explicit `read_only`, `preview`, and `mutation` safety classes.
+- **Upstream `buzz-cli` & Official MCP Parity**: Added `raw` (`query`, `publish`) and `channel_templates` (`apply-channel`, `apply-project-channel`) domains to `legends_buzz/mcp_map.py`, added `OFFICIAL_MCP_SURFACES` contrasting `buzz-dev-mcp` (`rmcp 3.4.1`) and `buzz-native` (`bin/node scripts/native-mcp-client.mjs`) against the zero-daemon CLI, and updated `cli-inventory` and `desktop-audit` to detect `raw`, `channel_templates`, and `native-mcp-client.mjs`.
+
+### Changed
+- **Dynamic Command-Count Reconciliation**: Reconciled MCP-to-CLI domain and subcommand counts to the exact live catalog (**28 domains / 134 subcommands**) via `mcp_domain_count()` / `mcp_subcommand_count()` across `cli.py`, `README.md`, `docs/AGENT-RECIPE.md`, `wiki/`, `knowledge/buzz/vault/`, and `knowledge/buzz/pack.json`.
+- **Upstream Knowledge Pack & Router Pin Sync**: Documented `block/buzz-app v1.0.11`, `block/buzz desktop-v0.5.30`, the expanded 23-spec Block NIPs index (`block/buzz/docs/nips/`), and `buzz-native` MCP across `wiki/`, `references/sources.md`, and `knowledge/buzz/vault/` with refreshed SHA-256 hashes in `knowledge/buzz/pack.json`. Synced `.legends-router-pin`, `docs/router-provenance.json`, and `skills/cto-legends/SKILL.md` to router commit `ff90a8bd2348`.
+
 ## [0.1.3] - 2026-11-22
 
 - Sync vendored `cto-legends` router skill pin (`69ddc4f68faa`), enforce LF line endings via `.gitattributes`, and standardize release artifact checksums.

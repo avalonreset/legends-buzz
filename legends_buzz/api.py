@@ -28,7 +28,23 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from .desktop import audit_desktop_install, default_buzz_install_dir, inspect_pe_file
-from .mcp_map import MCP_DOMAINS
+from .mcp_map import MCP_DOMAINS, mcp_domain_count, mcp_subcommand_count
+from .nip29 import (
+    NIP29_KIND_EDIT_METADATA,
+    NIP29_KIND_GROUP_METADATA,
+    NIP29_KIND_GROUP_PINNED_EVENTS,
+    NIP29_KIND_JOIN_REQUEST,
+    NIP29_KIND_UPDATE_PIN_LIST,
+    build_join_request_event,
+    build_subgroup_tree,
+    build_update_pin_list_event,
+    encode_naddr,
+    inspect_nip29_payload,
+    parse_group_metadata_event,
+    parse_nip11_nip29,
+    parse_nip29_invite_uri,
+    parse_pin_list_event,
+)
 from .resources import resource_info
 
 MAX_ENV_FILE_BYTES = 64 * 1024
@@ -404,6 +420,12 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         )
 
 
+def _user_agent() -> str:
+    pkg = sys.modules.get(__package__ or "legends_buzz")
+    ver = getattr(pkg, "__version__", "0.2.0")
+    return f"legends-buzz/{ver}"
+
+
 def _http_get(
     url: str,
     headers: dict[str, str] | None = None,
@@ -411,7 +433,7 @@ def _http_get(
     connect_ip: str | None = None,
     sni_hostname: str | None = None,
 ) -> dict[str, Any]:
-    req_headers = {"User-Agent": "legends-buzz/0.1.1"}
+    req_headers = {"User-Agent": _user_agent()}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers, method="GET")
@@ -483,7 +505,7 @@ def _probe_pairing_websocket(
     req = (
         f"GET {norm_path} HTTP/1.1\r\n"
         f"Host: {hostname}\r\n"
-        f"User-Agent: legends-buzz/0.1.1\r\n"
+        f"User-Agent: {_user_agent()}\r\n"
         f"Upgrade: websocket\r\n"
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {ws_key}\r\n"
@@ -590,6 +612,7 @@ def probe_relay(
 
     supported_nips = nip11_doc.get("supported_nips") if isinstance(nip11_doc.get("supported_nips"), list) else []
     limitation = nip11_doc.get("limitation") if isinstance(nip11_doc.get("limitation"), dict) else {}
+    nip29_caps = parse_nip11_nip29(nip11_doc)
     requires_nip_fi = bool(
         nip11_doc.get("federated_identity")
         or limitation.get("federated_identity_required")
@@ -631,6 +654,8 @@ def probe_relay(
             "software": nip11_doc.get("software"),
             "version": nip11_doc.get("version"),
             "supported_nips": supported_nips,
+            "nip29": nip29_caps,
+            "supports_nip29_subgroups": nip29_caps["subgroups"],
             "auth_required": bool(limitation.get("auth_required")),
             "restricted_writes": bool(limitation.get("restricted_writes")),
             "requires_nip_fi": requires_nip_fi,
@@ -802,6 +827,10 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
             "command_groups": [],
             "supports_format_agent": False,
             "supports_federated_identity": False,
+            "supports_raw": False,
+            "supports_channel_templates": False,
+            "catalog_domain_count": mcp_domain_count(),
+            "catalog_subcommand_count": mcp_subcommand_count(),
         }
 
     bin_path = Path(resolved["path"])
@@ -819,7 +848,9 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
     help_text = help_res["stdout"]
     supports_format_agent = "agent:" in help_text or "'agent'" in help_text
     supports_federated_identity = "BUZZ_FEDERATED_IDENTITY_TOKEN" in help_text
-    has_1x_domains = any(group in discovered_groups for group in ("sidebar", "huddles", "projects", "auth"))
+    supports_raw = "raw" in discovered_groups
+    supports_channel_templates = "--template" in help_text or "channel-templates" in help_text
+    has_1x_domains = any(group in discovered_groups for group in ("sidebar", "huddles", "projects", "auth", "raw"))
     generation = "1.0.0+" if (has_1x_domains or supports_format_agent) else "0.5.x"
 
     return {
@@ -835,6 +866,10 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
         "command_groups": discovered_groups,
         "supports_format_agent": supports_format_agent,
         "supports_federated_identity": supports_federated_identity,
+        "supports_raw": supports_raw,
+        "supports_channel_templates": supports_channel_templates,
+        "catalog_domain_count": mcp_domain_count(),
+        "catalog_subcommand_count": mcp_subcommand_count(),
     }
 
 

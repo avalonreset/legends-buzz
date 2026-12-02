@@ -24,6 +24,7 @@ REQUIRED = [
     "CODE_OF_CONDUCT.md",
     "CHANGELOG.md",
     "CITATION.cff",
+    "routes.json",
     ".legends-module",
     ".legends-router-pin",
     "wiki/index.md",

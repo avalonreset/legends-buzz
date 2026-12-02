@@ -2,8 +2,8 @@
   "id": "legends-buzz",
   "name": "Legends Buzz",
   "repo": "avalonreset/legends-buzz",
-  "version": "0.1.3",
-  "summary": "Self-hosted Block Buzz relay operations, 26-domain MCP-to-CLI agent routing, Nostr NIP-OA/NIP-FI membership diagnostics, and desktop PE/asset verification.",
+  "version": "0.2.0",
+  "summary": "Self-hosted Block Buzz relay operations, 28-domain MCP-to-CLI agent routing, Jul-2026 NIP-29/NIP-OA/NIP-FI diagnostics, and desktop PE/asset verification.",
   "domains": [
     "buzz",
     "nostr",
@@ -15,7 +15,8 @@
     "chatops"
   ],
   "outcomes": [
-    "Route all 26 Block Buzz domains and 108 subcommands through the native buzz CLI (--format agent) without an ambient MCP daemon",
+    "Route all 28 Block Buzz domains and 134 subcommands (including raw and channel_templates) through the native buzz CLI (--format agent) without an ambient MCP daemon",
+    "Validate Jul-2026 NIP-29 message pin lists (kind:9010 / kind:39005 e/a tags), subgroup parent/child trees (NIP-11 nip29.subgroups), banner/hidden metadata tags, and naddr1...?invite=<code> URIs",
     "Deploy and upgrade self-hosted Buzz relays (PostgreSQL 17, Redis 7, Blossom, Traefik/Caddy) with @sha256 digest pinning, isolated --internal clone migration rehearsals, and 9 production blueprints",
     "Probe all 6 live relay surfaces (/_readiness, /health, NIP-11, tauri://localhost CORS, /invite/* CSP edge, and /pair RFC 6455 WebSocket 101) and diagnose residual HTTP 403 membership gaps (/invite/<token>), NIP-FI gates, and Bech32 npub1.../hex64 owner governance coverage",
     "Reconstruct isolated Nostr kind:9 connected-component reply threads (thread-context) and verify content-addressed /media/<sha256> attachments across 5 zero-trust security gates (media-inspect)",

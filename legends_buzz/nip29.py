@@ -1,0 +1,729 @@
+"""Jul-2026 NIP-29 relay-based group protocol parsers, validators, and builders.
+
+Supports:
+- Message pinning: moderation event kind:9010 (update-pin-list) and relay snapshot
+  kind:39005 (group pinned events) carrying ordered `e` (regular event) and `a`
+  (addressable event) tags.
+- Subgroups: `parent` and ordered `child` tags on kind:39000 group metadata and
+  kind:9002 edit-metadata events, cycle and asymmetry diagnostics, and NIP-11
+  `nip29.subgroups` capability parsing.
+- Group display/visibility metadata: `banner` URL validation and `hidden` tag
+  semantics on kind:39000 / kind:9002.
+- Invite code URI suffix parsing: `naddr1...?invite=<code>` with strict BIP-173
+  Bech32 + NIP-19 TLV validation and extraction of `["code", "<code>"]` for
+  kind:9021 join requests.
+"""
+from __future__ import annotations
+
+import re
+import struct
+from typing import Any
+import urllib.parse
+
+NIP29_KIND_CHAT_MESSAGE = 9
+NIP29_KIND_PUT_USER = 9000
+NIP29_KIND_REMOVE_USER = 9001
+NIP29_KIND_EDIT_METADATA = 9002
+NIP29_KIND_DELETE_EVENT = 9005
+NIP29_KIND_CREATE_GROUP = 9007
+NIP29_KIND_DELETE_GROUP = 9008
+NIP29_KIND_CREATE_INVITE = 9009
+NIP29_KIND_UPDATE_PIN_LIST = 9010
+NIP29_KIND_JOIN_REQUEST = 9021
+NIP29_KIND_LEAVE_REQUEST = 9022
+
+NIP29_KIND_GROUP_METADATA = 39000
+NIP29_KIND_GROUP_ADMINS = 39001
+NIP29_KIND_GROUP_MEMBERS = 39002
+NIP29_KIND_GROUP_ROLES = 39003
+NIP29_KIND_GROUP_PINNED_EVENTS = 39005
+
+NIP29_MODERATION_KINDS = frozenset(
+    {
+        NIP29_KIND_PUT_USER,
+        NIP29_KIND_REMOVE_USER,
+        NIP29_KIND_EDIT_METADATA,
+        NIP29_KIND_DELETE_EVENT,
+        NIP29_KIND_CREATE_GROUP,
+        NIP29_KIND_DELETE_GROUP,
+        NIP29_KIND_CREATE_INVITE,
+        NIP29_KIND_UPDATE_PIN_LIST,
+    }
+)
+NIP29_METADATA_KINDS = frozenset(
+    {
+        NIP29_KIND_GROUP_METADATA,
+        NIP29_KIND_GROUP_ADMINS,
+        NIP29_KIND_GROUP_MEMBERS,
+        NIP29_KIND_GROUP_ROLES,
+        NIP29_KIND_GROUP_PINNED_EVENTS,
+    }
+)
+
+_BECH32_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_ADDRESS_COORD_RE = re.compile(r"^([0-9]{1,5}):([0-9a-f]{64}):(.*)$")
+_INVITE_CODE_RE = re.compile(r"^[A-Za-z0-9._~:+/=-]{1,256}$")
+_GROUP_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,256}$")
+_CONTROL_OR_SPACE_RE = re.compile(r"[\x00-\x20\x7f]")
+
+_MAX_BECH32_LEN = 2048
+_MAX_TLV_RELAYS = 32
+
+
+def _validation_error(message: str) -> Exception:
+    from .api import BuzzValidationError
+
+    return BuzzValidationError(message)
+
+
+def _bech32_polymod(values: list[int]) -> int:
+    gen = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for v in values:
+        b = chk >> 25
+        chk = ((chk & 0x1FFFFFF) << 5) ^ v
+        for i in range(5):
+            if (b >> i) & 1:
+                chk ^= gen[i]
+    return chk
+
+
+def _bech32_hrp_expand(hrp: str) -> list[int]:
+    return [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp]
+
+
+def _convert_bits(data: list[int], from_bits: int, to_bits: int, *, pad: bool) -> list[int]:
+    acc = 0
+    bits = 0
+    out: list[int] = []
+    maxv = (1 << to_bits) - 1
+    max_acc = (1 << (from_bits + to_bits - 1)) - 1
+    for value in data:
+        if value < 0 or (value >> from_bits):
+            raise _validation_error("Invalid Bech32 bit-group value.")
+        acc = ((acc << from_bits) | value) & max_acc
+        bits += from_bits
+        while bits >= to_bits:
+            bits -= to_bits
+            out.append((acc >> bits) & maxv)
+    if pad:
+        if bits:
+            out.append((acc << (to_bits - bits)) & maxv)
+    else:
+        if bits >= from_bits or ((acc << (to_bits - bits)) & maxv) != 0:
+            raise _validation_error("Invalid non-zero BIP-173 Bech32 padding bits.")
+    return out
+
+
+def _bech32_decode_tlv(raw_value: str, expected_hrp: str) -> bytes:
+    """Validate BIP-173 Bech32 string with arbitrary TLV byte length and return payload bytes."""
+    raw = str(raw_value or "")
+    if not raw or len(raw) > _MAX_BECH32_LEN:
+        raise _validation_error(f"Invalid empty or oversized Bech32 {expected_hrp} string.")
+    if _CONTROL_OR_SPACE_RE.search(raw):
+        raise _validation_error(f"Bech32 {expected_hrp} string must not contain whitespace or control characters.")
+    if raw != raw.lower() and raw != raw.upper():
+        raise _validation_error(f"Invalid mixed-case Bech32 {expected_hrp} string.")
+    cleaned = raw.lower()
+    prefix = f"{expected_hrp}1"
+    if not cleaned.startswith(prefix):
+        raise _validation_error(f"Expected Bech32 prefix '{prefix}'.")
+    data_part = cleaned[len(prefix) :]
+    if len(data_part) < 6:
+        raise _validation_error(f"Bech32 {expected_hrp} payload is too short.")
+    words = [_BECH32_ALPHABET.find(ch) for ch in data_part]
+    if any(w == -1 for w in words):
+        raise _validation_error(f"Invalid BIP-173 Bech32 characters in {expected_hrp}.")
+    if _bech32_polymod(_bech32_hrp_expand(expected_hrp) + words) != 1:
+        raise _validation_error(f"Invalid BIP-173 Bech32 checksum in {expected_hrp}.")
+    return bytes(_convert_bits(words[:-6], 5, 8, pad=False))
+
+
+def _bech32_encode_tlv(hrp: str, payload: bytes) -> str:
+    words = _convert_bits(list(payload), 8, 5, pad=True)
+    polymod = _bech32_polymod(_bech32_hrp_expand(hrp) + words + [0, 0, 0, 0, 0, 0]) ^ 1
+    checksum = [(polymod >> (5 * (5 - i))) & 31 for i in range(6)]
+    return f"{hrp}1" + "".join(_BECH32_ALPHABET[w] for w in words + checksum)
+
+
+def _validate_invite_code(code: str) -> str:
+    if not code or not _INVITE_CODE_RE.fullmatch(code) or ".." in code:
+        raise _validation_error(
+            "Invalid NIP-29 invite code: must be 1-256 safe URL/token characters with no whitespace or control characters."
+        )
+    return code
+
+
+def _validate_group_id(group_id: str, *, field_name: str = "group_id") -> str:
+    cleaned = str(group_id or "").strip()
+    if not cleaned or _CONTROL_OR_SPACE_RE.search(cleaned) or not _GROUP_ID_RE.fullmatch(cleaned):
+        raise _validation_error(
+            f"Invalid NIP-29 {field_name}: expected 1-256 safe identifier characters."
+        )
+    return cleaned
+
+
+def _validate_address_coord(coord: str) -> dict[str, Any]:
+    raw = str(coord or "").strip()
+    if _CONTROL_OR_SPACE_RE.search(raw):
+        raise _validation_error("Invalid addressable 'a' tag coordinate: contains whitespace or control characters.")
+    match = _ADDRESS_COORD_RE.fullmatch(raw)
+    if not match:
+        raise _validation_error(
+            f"Invalid NIP-01 addressable 'a' tag coordinate (expected <kind>:<64-hex-pubkey>:<d-tag>): {raw!r}"
+        )
+    kind_num = int(match.group(1))
+    if kind_num < 0 or kind_num > 65535:
+        raise _validation_error(f"Addressable 'a' tag kind out of range (0..65535): {kind_num}")
+    pubkey_hex = match.group(2)
+    identifier = match.group(3)
+    return {
+        "coordinate": f"{kind_num}:{pubkey_hex}:{identifier}",
+        "kind": kind_num,
+        "pubkey": pubkey_hex,
+        "identifier": identifier,
+    }
+
+
+def _validate_display_url(url: str, *, field_name: str) -> str:
+    cleaned = str(url or "").strip()
+    if not cleaned or _CONTROL_OR_SPACE_RE.search(cleaned):
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: empty or contains control/whitespace characters.")
+    parsed = urllib.parse.urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http") or not parsed.hostname:
+        raise _validation_error(
+            f"Invalid NIP-29 {field_name} URL: must use http:// or https:// with a valid hostname."
+        )
+    if parsed.username or parsed.password:
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: must not embed credentials.")
+    return cleaned
+
+
+def encode_naddr(
+    identifier: str,
+    pubkey_hex: str,
+    kind: int = NIP29_KIND_GROUP_METADATA,
+    relays: list[str] | None = None,
+    invite_code: str | None = None,
+) -> str:
+    """Encode a NIP-19 naddr1... TLV entity and optionally append a NIP-29 ?invite=<code> suffix."""
+    d_bytes = str(identifier).encode("utf-8")
+    if len(d_bytes) > 255:
+        raise _validation_error("naddr identifier exceeds 255 UTF-8 bytes.")
+    pk = str(pubkey_hex or "").strip().lower()
+    if not _HEX64_RE.fullmatch(pk):
+        raise _validation_error("pubkey_hex must be 64 lowercase hexadecimal characters.")
+    if not isinstance(kind, int) or kind < 0 or kind > 0xFFFFFFFF:
+        raise _validation_error("kind must be an unsigned 32-bit integer.")
+
+    tlv = bytearray()
+    tlv.extend([0, len(d_bytes)])
+    tlv.extend(d_bytes)
+    for relay in relays or []:
+        r_bytes = str(relay).strip().encode("utf-8")
+        if not r_bytes or len(r_bytes) > 255:
+            raise _validation_error("Relay URL in naddr TLV must be 1-255 UTF-8 bytes.")
+        tlv.extend([1, len(r_bytes)])
+        tlv.extend(r_bytes)
+    pk_bytes = bytes.fromhex(pk)
+    tlv.extend([2, len(pk_bytes)])
+    tlv.extend(pk_bytes)
+    tlv.extend([3, 4])
+    tlv.extend(struct.pack(">I", kind))
+
+    encoded = _bech32_encode_tlv("naddr", bytes(tlv))
+    if invite_code is not None:
+        clean_code = _validate_invite_code(invite_code)
+        return f"{encoded}?invite={urllib.parse.quote(clean_code, safe='')}"
+    return encoded
+
+
+def parse_nip29_invite_uri(uri: str) -> dict[str, Any]:
+    """Parse a NIP-29 naddr1... or naddr1...?invite=<code> URI with strict BIP-173 & NIP-19 validation.
+
+    Extracts the optional invite code cleanly for use in a kind:9021 join request `["code", "<code>"]` tag
+    while preserving strict BIP-173 Bech32 checksum validation on the `naddr1...` prefix.
+    """
+    if not isinstance(uri, str) or not uri:
+        raise _validation_error("NIP-29 invite URI must be a non-empty string.")
+    raw = uri.strip()
+    if not raw or _CONTROL_OR_SPACE_RE.search(raw):
+        raise _validation_error("NIP-29 invite URI must not contain whitespace or control characters.")
+    if "#" in raw:
+        raise _validation_error("NIP-29 invite URI must not contain a URL fragment ('#').")
+
+    if raw.lower().startswith("nostr:"):
+        raw = raw[6:]
+        if not raw:
+            raise _validation_error("NIP-29 invite URI is empty after 'nostr:' prefix.")
+
+    if raw.count("?") > 1:
+        raise _validation_error("NIP-29 invite URI contains multiple '?' query delimiters.")
+
+    invite_code: str | None = None
+    if "?" in raw:
+        naddr_part, query_part = raw.split("?", 1)
+        if not query_part:
+            raise _validation_error("NIP-29 invite URI has an empty query string after '?'.")
+        try:
+            pairs = urllib.parse.parse_qsl(query_part, keep_blank_values=True, strict_parsing=True)
+        except ValueError as exc:
+            raise _validation_error(f"Malformed NIP-29 invite URI query string: {exc}") from exc
+        invite_values: list[str] = []
+        for key, value in pairs:
+            if key != "invite":
+                raise _validation_error(
+                    f"Unsupported query parameter '{key}' in NIP-29 invite URI (only 'invite' is permitted)."
+                )
+            invite_values.append(value)
+        if len(invite_values) != 1:
+            raise _validation_error("NIP-29 invite URI must contain exactly one 'invite' parameter when '?' is present.")
+        invite_code = _validate_invite_code(invite_values[0])
+    else:
+        naddr_part = raw
+
+    payload = _bech32_decode_tlv(naddr_part, "naddr")
+
+    identifier: str | None = None
+    author: str | None = None
+    kind: int | None = None
+    relays: list[str] = []
+
+    idx = 0
+    total = len(payload)
+    while idx < total:
+        if idx + 2 > total:
+            raise _validation_error("Truncated TLV header in naddr payload.")
+        tlv_type = payload[idx]
+        tlv_len = payload[idx + 1]
+        idx += 2
+        if idx + tlv_len > total:
+            raise _validation_error(f"Truncated TLV value for type {tlv_type} in naddr payload.")
+        val = payload[idx : idx + tlv_len]
+        idx += tlv_len
+
+        if tlv_type == 0:
+            if identifier is not None:
+                raise _validation_error("Duplicate special (type 0) identifier TLV in naddr.")
+            try:
+                identifier = val.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise _validation_error("Invalid UTF-8 in naddr identifier TLV.") from exc
+        elif tlv_type == 1:
+            if len(relays) >= _MAX_TLV_RELAYS:
+                raise _validation_error("naddr exceeds maximum relay TLV entries.")
+            try:
+                relay_url = val.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                raise _validation_error("Invalid UTF-8 in naddr relay TLV.") from exc
+            if not relay_url:
+                raise _validation_error("Empty relay URL in naddr TLV.")
+            relays.append(relay_url)
+        elif tlv_type == 2:
+            if len(val) != 32:
+                raise _validation_error(f"Invalid naddr author TLV length ({len(val)} bytes; expected 32).")
+            if author is not None:
+                raise _validation_error("Duplicate author (type 2) TLV in naddr.")
+            author = val.hex()
+        elif tlv_type == 3:
+            if len(val) != 4:
+                raise _validation_error(f"Invalid naddr kind TLV length ({len(val)} bytes; expected 4).")
+            if kind is not None:
+                raise _validation_error("Duplicate kind (type 3) TLV in naddr.")
+            kind = struct.unpack(">I", val)[0]
+        else:
+            # Per NIP-19, unknown TLV types are ignored by decoders.
+            continue
+
+    if identifier is None or author is None or kind is None:
+        raise _validation_error("Incomplete NIP-19 naddr TLV: identifier (type 0), author (type 2), and kind (type 3) are required.")
+    if not identifier or _CONTROL_OR_SPACE_RE.search(identifier):
+        raise _validation_error("Invalid or empty group identifier in naddr TLV.")
+
+    join_tags: list[list[str]] = [["h", identifier]]
+    if invite_code is not None:
+        join_tags.append(["code", invite_code])
+
+    return {
+        "schema": "legends-buzz.nip29-invite-uri/v1",
+        "ok": True,
+        "naddr": naddr_part.lower(),
+        "group_id": identifier,
+        "author": author,
+        "kind": kind,
+        "is_nip29_group_metadata": kind == NIP29_KIND_GROUP_METADATA,
+        "relays": relays,
+        "invite_code": invite_code,
+        "join_request_kind": NIP29_KIND_JOIN_REQUEST,
+        "join_request_tags": join_tags,
+    }
+
+
+def build_join_request_event(
+    group_id: str,
+    invite_code: str | None = None,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Build an unsigned NIP-29 kind:9021 join-request event template (optional `code` tag)."""
+    clean_group = _validate_group_id(group_id, field_name="group_id")
+    tags: list[list[str]] = [["h", clean_group]]
+    if invite_code is not None:
+        tags.append(["code", _validate_invite_code(invite_code)])
+    return {
+        "kind": NIP29_KIND_JOIN_REQUEST,
+        "content": str(reason or ""),
+        "tags": tags,
+    }
+
+
+def parse_pin_list_event(event: dict[str, Any]) -> dict[str, Any]:
+    """Parse and validate a NIP-29 kind:9010 (update-pin-list) or kind:39005 (group pinned events) event."""
+    if not isinstance(event, dict):
+        raise _validation_error("NIP-29 pin-list event must be a JSON object.")
+    kind = event.get("kind")
+    if kind not in (NIP29_KIND_UPDATE_PIN_LIST, NIP29_KIND_GROUP_PINNED_EVENTS):
+        raise _validation_error(
+            f"Expected NIP-29 pin-list event kind 9010 or 39005, got {kind!r}."
+        )
+    tags = event.get("tags")
+    if not isinstance(tags, list):
+        raise _validation_error("NIP-29 pin-list event is missing a valid 'tags' array.")
+
+    group_tag_name = "h" if kind == NIP29_KIND_UPDATE_PIN_LIST else "d"
+    group_ids: list[str] = []
+    pins: list[dict[str, Any]] = []
+    seen_refs: set[str] = set()
+    duplicate_refs: list[str] = []
+
+    for tag in tags:
+        if not isinstance(tag, list) or not tag:
+            continue
+        t_name = str(tag[0])
+        if t_name == group_tag_name and len(tag) >= 2:
+            group_ids.append(_validate_group_id(str(tag[1]), field_name=f"{group_tag_name} tag"))
+        elif t_name == "e":
+            if len(tag) < 2:
+                raise _validation_error("Malformed 'e' tag in NIP-29 pin list: missing event ID.")
+            ev_id = str(tag[1]).strip().lower()
+            if not _HEX64_RE.fullmatch(ev_id):
+                raise _validation_error(f"Invalid 64-hex event ID in pin-list 'e' tag: {tag[1]!r}")
+            relay_hint = str(tag[2]).strip() if len(tag) >= 3 and str(tag[2]).strip() else None
+            ref_key = f"e:{ev_id}"
+            if ref_key in seen_refs:
+                duplicate_refs.append(ref_key)
+            seen_refs.add(ref_key)
+            pins.append(
+                {
+                    "type": "e",
+                    "event_id": ev_id,
+                    "ref": ev_id,
+                    "relay": relay_hint,
+                }
+            )
+        elif t_name == "a":
+            if len(tag) < 2:
+                raise _validation_error("Malformed 'a' tag in NIP-29 pin list: missing addressable coordinate.")
+            parsed_coord = _validate_address_coord(str(tag[1]))
+            relay_hint = str(tag[2]).strip() if len(tag) >= 3 and str(tag[2]).strip() else None
+            coord = parsed_coord["coordinate"]
+            ref_key = f"a:{coord}"
+            if ref_key in seen_refs:
+                duplicate_refs.append(ref_key)
+            seen_refs.add(ref_key)
+            pins.append(
+                {
+                    "type": "a",
+                    "coordinate": coord,
+                    "kind": parsed_coord["kind"],
+                    "pubkey": parsed_coord["pubkey"],
+                    "identifier": parsed_coord["identifier"],
+                    "ref": coord,
+                    "relay": relay_hint,
+                }
+            )
+
+    if len(group_ids) != 1:
+        raise _validation_error(
+            f"NIP-29 kind:{kind} pin-list event must carry exactly one '{group_tag_name}' group identifier tag."
+        )
+
+    e_count = sum(1 for p in pins if p["type"] == "e")
+    a_count = sum(1 for p in pins if p["type"] == "a")
+    return {
+        "schema": "legends-buzz.nip29-pin-list/v1",
+        "ok": True,
+        "kind": kind,
+        "role": "moderation_update" if kind == NIP29_KIND_UPDATE_PIN_LIST else "relay_snapshot",
+        "group_id": group_ids[0],
+        "pin_count": len(pins),
+        "e_count": e_count,
+        "a_count": a_count,
+        "clears_pins": len(pins) == 0,
+        "duplicate_refs": duplicate_refs,
+        "pins": pins,
+    }
+
+
+def build_update_pin_list_event(
+    group_id: str,
+    pins: list[tuple[str, str] | dict[str, Any]],
+) -> dict[str, Any]:
+    """Build an unsigned NIP-29 kind:9010 (update-pin-list) moderation event supporting `e` and `a` pins."""
+    clean_group = _validate_group_id(group_id, field_name="group_id")
+    tags: list[list[str]] = [["h", clean_group]]
+    for entry in pins:
+        if isinstance(entry, tuple) and len(entry) >= 2:
+            tag_type = str(entry[0]).strip().lower()
+            ref = str(entry[1]).strip()
+            relay = str(entry[2]).strip() if len(entry) >= 3 and entry[2] else None
+        elif isinstance(entry, dict):
+            tag_type = str(entry.get("type", "")).strip().lower()
+            ref = str(entry.get("ref") or entry.get("event_id") or entry.get("coordinate") or "").strip()
+            relay = str(entry.get("relay") or "").strip() or None
+        else:
+            raise _validation_error("Pin entry must be a (type, ref[, relay]) tuple or dict.")
+
+        if tag_type == "e":
+            ev_id = ref.lower()
+            if not _HEX64_RE.fullmatch(ev_id):
+                raise _validation_error(f"Invalid 64-hex event ID for 'e' pin: {ref!r}")
+            tag = ["e", ev_id]
+        elif tag_type == "a":
+            coord = _validate_address_coord(ref)["coordinate"]
+            tag = ["a", coord]
+        else:
+            raise _validation_error(f"Unsupported pin tag type {tag_type!r}; expected 'e' or 'a'.")
+        if relay:
+            tag.append(relay)
+        tags.append(tag)
+    return {
+        "kind": NIP29_KIND_UPDATE_PIN_LIST,
+        "content": "",
+        "tags": tags,
+    }
+
+
+def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
+    """Parse and validate a NIP-29 kind:39000 group metadata or kind:9002 edit-metadata event.
+
+    Extracts standard fields (`name`, `about`, `picture`) plus Jul-2026 extensions:
+    `banner` URL, `hidden` visibility flag, single `parent` tag, and ordered `child` tags.
+    """
+    if not isinstance(event, dict):
+        raise _validation_error("NIP-29 group metadata event must be a JSON object.")
+    kind = event.get("kind")
+    if kind not in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):
+        raise _validation_error(
+            f"Expected NIP-29 group metadata kind 39000 or edit-metadata kind 9002, got {kind!r}."
+        )
+    tags = event.get("tags")
+    if not isinstance(tags, list):
+        raise _validation_error("NIP-29 group metadata event is missing a valid 'tags' array.")
+
+    group_tag_name = "d" if kind == NIP29_KIND_GROUP_METADATA else "h"
+    group_ids: list[str] = []
+    name: str | None = None
+    about: str | None = None
+    picture: str | None = None
+    banner: str | None = None
+    parents: list[str] = []
+    children: list[str] = []
+    seen_children: set[str] = set()
+    flags: set[str] = set()
+
+    for tag in tags:
+        if not isinstance(tag, list) or not tag:
+            continue
+        t_name = str(tag[0])
+        if t_name == group_tag_name and len(tag) >= 2:
+            group_ids.append(_validate_group_id(str(tag[1]), field_name=f"{group_tag_name} tag"))
+        elif t_name == "name" and len(tag) >= 2:
+            name = str(tag[1])
+        elif t_name == "about" and len(tag) >= 2:
+            about = str(tag[1])
+        elif t_name == "picture" and len(tag) >= 2 and str(tag[1]).strip():
+            picture = _validate_display_url(str(tag[1]), field_name="picture")
+        elif t_name == "banner" and len(tag) >= 2 and str(tag[1]).strip():
+            banner = _validate_display_url(str(tag[1]), field_name="banner")
+        elif t_name == "parent":
+            if len(tag) < 2 or not str(tag[1]).strip():
+                raise _validation_error("Malformed NIP-29 'parent' tag: missing parent group ID.")
+            parents.append(_validate_group_id(str(tag[1]), field_name="parent tag"))
+        elif t_name == "child":
+            if len(tag) < 2 or not str(tag[1]).strip():
+                raise _validation_error("Malformed NIP-29 'child' tag: missing child group ID.")
+            child_id = _validate_group_id(str(tag[1]), field_name="child tag")
+            if child_id in seen_children:
+                raise _validation_error(f"Duplicate NIP-29 'child' tag for subgroup '{child_id}'.")
+            seen_children.add(child_id)
+            children.append(child_id)
+        elif t_name in ("private", "public", "closed", "open", "hidden", "restricted", "unrestricted"):
+            flags.add(t_name)
+
+    if len(group_ids) != 1:
+        raise _validation_error(
+            f"NIP-29 kind:{kind} event must carry exactly one '{group_tag_name}' group identifier tag."
+        )
+    group_id = group_ids[0]
+
+    if len(parents) > 1:
+        raise _validation_error(
+            f"NIP-29 kind:{kind} event for '{group_id}' carries {len(parents)} 'parent' tags; at most one is permitted."
+        )
+    parent = parents[0] if parents else None
+    if parent == group_id:
+        raise _validation_error(f"NIP-29 subgroup cycle rejected: group '{group_id}' cannot be its own parent.")
+    if group_id in seen_children:
+        raise _validation_error(f"NIP-29 subgroup cycle rejected: group '{group_id}' cannot list itself as a child.")
+    if parent is not None and parent in seen_children:
+        raise _validation_error(
+            f"NIP-29 subgroup cycle rejected: group '{group_id}' lists '{parent}' as both parent and child."
+        )
+
+    hidden = "hidden" in flags
+    private = "private" in flags
+    closed = "closed" in flags
+
+    return {
+        "schema": "legends-buzz.nip29-group-metadata/v1",
+        "ok": True,
+        "kind": kind,
+        "group_id": group_id,
+        "name": name,
+        "about": about,
+        "picture": picture,
+        "banner": banner,
+        "hidden": hidden,
+        "metadata_visible_to_non_members": not hidden,
+        "private": private,
+        "closed": closed,
+        "restricted": "restricted" in flags,
+        "parent": parent,
+        "children": children,
+        "is_root": parent is None,
+        "is_subgroup": parent is not None,
+        "membership_inherited": False,
+        "admin_roles_inherited": False,
+    }
+
+
+def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Assemble and diagnose a single-relay NIP-29 subgroup forest from kind:39000 metadata events."""
+    nodes: dict[str, dict[str, Any]] = {}
+    for ev in metadata_events:
+        parsed = parse_group_metadata_event(ev)
+        if parsed["kind"] != NIP29_KIND_GROUP_METADATA:
+            raise _validation_error("build_subgroup_tree expects kind:39000 group metadata events.")
+        gid = parsed["group_id"]
+        if gid in nodes:
+            raise _validation_error(f"Duplicate kind:39000 metadata event for group '{gid}'.")
+        nodes[gid] = parsed
+
+    dangling_parents: list[dict[str, str]] = []
+    asymmetries: list[dict[str, str]] = []
+    cycles: list[list[str]] = []
+
+    for gid, node in nodes.items():
+        parent_id = node["parent"]
+        if parent_id is not None:
+            if parent_id not in nodes:
+                dangling_parents.append({"group_id": gid, "missing_parent": parent_id})
+            elif gid not in nodes[parent_id]["children"]:
+                asymmetries.append(
+                    {
+                        "type": "parent_missing_child_tag",
+                        "group_id": gid,
+                        "parent_id": parent_id,
+                    }
+                )
+        for child_id in node["children"]:
+            if child_id not in nodes:
+                asymmetries.append(
+                    {
+                        "type": "child_metadata_missing",
+                        "parent_id": gid,
+                        "child_id": child_id,
+                    }
+                )
+            elif nodes[child_id]["parent"] != gid:
+                asymmetries.append(
+                    {
+                        "type": "child_parent_mismatch",
+                        "parent_id": gid,
+                        "child_id": child_id,
+                        "declared_parent": str(nodes[child_id]["parent"]),
+                    }
+                )
+
+    # Cycle detection across parent pointers
+    reported_cycle_sets: set[frozenset[str]] = set()
+    for start_id in sorted(nodes.keys()):
+        visited: dict[str, int] = {}
+        path: list[str] = []
+        curr: str | None = start_id
+        while curr is not None and curr in nodes:
+            if curr in visited:
+                cycle = path[visited[curr] :] + [curr]
+                key = frozenset(cycle)
+                if key not in reported_cycle_sets:
+                    reported_cycle_sets.add(key)
+                    cycles.append(cycle)
+                break
+            visited[curr] = len(path)
+            path.append(curr)
+            curr = nodes[curr]["parent"]
+
+    children_map: dict[str, list[str]] = {gid: list(node["children"]) for gid, node in nodes.items()}
+    for gid, node in nodes.items():
+        parent_id = node["parent"]
+        if parent_id in children_map and gid not in children_map[parent_id]:
+            children_map[parent_id].append(gid)
+
+    roots = [gid for gid, node in nodes.items() if node["parent"] is None]
+    ok = len(cycles) == 0 and len(dangling_parents) == 0 and len(asymmetries) == 0
+    return {
+        "schema": "legends-buzz.nip29-subgroup-tree/v1",
+        "ok": ok,
+        "group_count": len(nodes),
+        "root_count": len(roots),
+        "roots": roots,
+        "children_by_parent": children_map,
+        "cycles": cycles,
+        "dangling_parents": dangling_parents,
+        "asymmetries": asymmetries,
+        "membership_inherited": False,
+        "admin_roles_inherited": False,
+        "nodes": nodes,
+    }
+
+
+def parse_nip11_nip29(nip11_doc: dict[str, Any] | None) -> dict[str, Any]:
+    """Parse NIP-29 capability advertisements (including `nip29.subgroups`) from a NIP-11 relay document."""
+    doc = nip11_doc if isinstance(nip11_doc, dict) else {}
+    supported_nips = doc.get("supported_nips") if isinstance(doc.get("supported_nips"), list) else []
+    nip29_obj = doc.get("nip29") if isinstance(doc.get("nip29"), dict) else None
+    subgroups_advertised = bool(nip29_obj is not None and nip29_obj.get("subgroups") is True)
+    supported = bool(29 in supported_nips or nip29_obj is not None)
+    return {
+        "supported": supported,
+        "subgroups": subgroups_advertised,
+        "raw": nip29_obj,
+    }
+
+
+def inspect_nip29_payload(payload: Any) -> dict[str, Any]:
+    """Dispatch a NIP-29 event object or list of kind:39000 events to the matching parser/validator."""
+    if isinstance(payload, list):
+        return build_subgroup_tree(payload)
+    if isinstance(payload, dict):
+        kind = payload.get("kind")
+        if kind in (NIP29_KIND_UPDATE_PIN_LIST, NIP29_KIND_GROUP_PINNED_EVENTS):
+            return parse_pin_list_event(payload)
+        if kind in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):
+            return parse_group_metadata_event(payload)
+        raise _validation_error(
+            f"Unsupported NIP-29 event kind {kind!r}; expected 9002, 9010, 39000, or 39005."
+        )
+    raise _validation_error("NIP-29 payload must be a JSON event object or an array of kind:39000 metadata events.")

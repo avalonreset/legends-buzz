@@ -1,8 +1,8 @@
-# Complete 26-Domain MCP-to-CLI Reference Map
+# Complete 28-Domain MCP-to-CLI Reference Map
 
 ## 1. Zero-Daemon Agent Routing Principle
 
-Every capability exposed by the Buzz MCP server (`buzz-dev-mcp`) is natively available in the standalone `buzz` CLI (`buzz-cli`) with deterministic JSON output and exit codes. Agents using `legends-buzz` do not need to install or maintain a persistent MCP daemon process:
+Every capability exposed by the official Buzz MCP surfaces (`buzz-dev-mcp` in `block/buzz` built on `rmcp 3.4.1`, and `buzz-native` in `block/buzz-app` `.mcp.json` via `bin/node scripts/native-mcp-client.mjs`) is natively available in the standalone `buzz` CLI (`buzz-cli`) with deterministic JSON output and exit codes. Agents using `legends-buzz` do not need to install or maintain a persistent MCP daemon process:
 
 1. Query `legends-buzz mcp-map --intent "<goal>"` or `legends-buzz mcp-map --domain <domain>` to resolve the exact CLI syntax.
 2. Execute `buzz --format agent --relay <https-url> <domain> <subcommand> ...` (or `--format json`) with `BUZZ_PRIVATE_KEY` injected via environment variables.
@@ -32,13 +32,13 @@ Every capability exposed by the Buzz MCP server (`buzz-dev-mcp`) is natively ava
 | `4` | `OTHER_ERROR` | Resource not found or local validation failure | Re-list parent collection (`channels list`, `repos list`) |
 | `5` | `WRITE_CONFLICT` | Optimistic concurrency mismatch (e.g. `buzz mem patch --base-hash`) | Re-read `buzz mem get` and `buzz mem hash` before retrying |
 
-## 4. All 26 Command Domains at a Glance
+## 4. All 28 Command Domains (134 Subcommands) at a Glance
 
 | Domain | Introduced | Primary Subcommands | Key NIPs |
 | --- | --- | --- | --- |
 | `agents` | `0.5.x` | `draft-create`, `draft-update`, `archive`, `unarchive`, `archived` | `NIP-IA`, `NIP-OA` |
 | `messages` | `0.5.x` | `send`, `send-diff`, `edit`, `delete`, `report` (`1.0.0`), `get`, `thread`, `search`, `vote` | `NIP-29`, `NIP-10`, `NIP-56` |
-| `channels` | `0.5.x` | `list`, `unread` (`1.0.0`), `get`, `search`, `create`, `update`, `topic`, `purpose`, `join`, `leave`, `archive`, `unarchive`, `delete`, `members`, `add-member`, `remove-member`, `set-add-policy` | `NIP-29` |
+| `channels` | `0.5.x` | `list`, `unread` (`1.0.0`), `get`, `search`, `create` (supports `--template`), `update`, `topic`, `purpose`, `join`, `leave`, `archive`, `unarchive`, `delete`, `members`, `add-member`, `remove-member`, `set-add-policy` | `NIP-29` |
 | `canvas` | `0.5.x` | `get`, `set`, `history`, `restore` | `NIP-29` |
 | `sidebar` | `1.0.0` | `sections` (`list`, `create`, `update`, `delete`, `reorder`, `move`, `unassign`), `sort`, `stars`, `mutes`, `projects` | `NIP-51`, `NIP-78` |
 | `reactions` | `0.5.x` | `add`, `remove`, `get` | `NIP-25`, `NIP-30` |
@@ -52,7 +52,7 @@ Every capability exposed by the Buzz MCP server (`buzz-dev-mcp`) is natively ava
 | `social` | `0.5.x` | `publish`, `set-contacts`, `event`, `notes`, `contacts`, `set-list`, `list` | `NIP-01`, `NIP-02`, `NIP-51` |
 | `notes` | `0.5.x` | `set`, `get`, `ls`, `rm` | `NIP-23`, `NIP-09` |
 | `repos` | `0.5.x` | `create`, `get`, `list`, `bind`, `protect` (`1.0.0`), `default-branch` (`1.0.0`) | `NIP-34` |
-| `projects` | `1.0.0` | `create`, `get`, `list`, `add-repo`, `add-channel`, `remove-repo`, `update`, `delete` | `NIP-MP` (`kind:30621`) |
+| `projects` | `1.0.0` | `create`, `get`, `list`, `add-repo`, `add-channel` (supports `--template`), `remove-repo`, `update`, `delete` | `NIP-MP` (`kind:30621`) |
 | `patches` | `0.5.x` | `send`, `get`, `list`, `status` | `NIP-34` (`kind:1617`) |
 | `issues` | `0.5.x` | `create`, `get`, `list`, `status`, `assign`, `unassign` | `NIP-34` (`kind:1621`) |
 | `pr` | `0.5.x` | `open`, `update`, `get`, `list`, `status` | `NIP-34` (`kind:1618-1619`) |
@@ -62,8 +62,18 @@ Every capability exposed by the Buzz MCP server (`buzz-dev-mcp`) is natively ava
 | `pack` | `0.5.x` | `validate`, `inspect` | `NIP-AE` |
 | `auth` | `1.0.0` | `desktop` (`pair`, `unpair`, `list`) | `NIP-AB` |
 | `moderation` | `0.5.x` | `reports`, `resolve`, `ban`, `unban`, `timeout`, `untimeout`, `restricted`, `audit` | `NIP-29`, `NIP-56` |
+| `raw` | `1.0.0` | `query` (arbitrary Nostr filter JSON via `POST /query`), `publish` (`--kind`/`--tag`/`--content` or `--event-json`) | `NIP-01`, `NIP-29`, `NIP-OA`, `NIP-FI` |
+| `channel_templates` | `1.0.0` | `apply-channel` (`channels create --template`), `apply-project-channel` (`projects add-channel --template`) via Desktop `channel-templates.json` | `NIP-29`, `NIP-IA` |
 
-## 5. High-Frequency CLI Recipes
+## 5. Official Upstream MCP Surfaces vs Zero-Daemon CLI
+
+| Surface | Repository | Entrypoint | When to Use |
+| --- | --- | --- | --- |
+| `buzz-dev-mcp` | `block/buzz` | `crates/buzz-dev-mcp` (`rmcp 3.4.1`) | Relay/dev MCP server for hosts requiring an MCP transport |
+| `buzz-native` | `block/buzz-app` | `.mcp.json` -> `bin/node scripts/native-mcp-client.mjs` | Desktop-attached MCP bridge to a running Buzz `1.0.x` Desktop client |
+| `buzz-cli` (`legends-buzz mcp-map`) | `block/buzz` | `buzz --format agent ...` | Headless/multi-relay coding agents wanting zero daemon overhead and deterministic exit codes `0..5` |
+
+## 6. High-Frequency CLI Recipes
 
 ```bash
 # 1. List visible channels and unread counts
@@ -84,9 +94,12 @@ buzz --format json reactions remove --event <event-id> --emoji "👍"
 # 5. Update a memory engram safely using optimistic concurrency (--base-hash)
 BASE_HASH="$(buzz mem hash runbook-notes)"
 buzz --format json mem patch runbook-notes --base-hash "${BASE_HASH}" < changes.diff
+# 6. Query NIP-29 pinned events (kind:39005) or publish a kind:9010 pin list via buzz raw
+buzz --format json raw query '{"kinds":[39005],"#d":["<channel-uuid>"],"limit":1}'
+buzz --format json raw publish --kind 9010 --tag '["h","<channel-uuid>"]' --tag '["e","<64-hex-event-id>"]'
 ```
 
-## 6. See Also
+## 7. See Also
 
 - [Identity, Relay Membership & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
 - [ACP Subscription Agents, Buzzodz Plugins & Durable Bridges](agents-acp-and-bridges.md)

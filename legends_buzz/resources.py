@@ -23,11 +23,13 @@ def resource_info() -> dict[str, Any]:
     pack_manifest = root / "knowledge" / "buzz" / "pack.json"
     router_skill = root / "skills" / "cto-legends" / "SKILL.md"
     wiki_index = root / "wiki" / "index.md"
+    routes_manifest = root / "routes.json"
     complete = (
         recipe.is_file()
         and pack_manifest.is_file()
         and router_skill.is_file()
         and wiki_index.is_file()
+        and routes_manifest.is_file()
     )
     return {
         "module": "legends-buzz",
@@ -37,6 +39,7 @@ def resource_info() -> dict[str, Any]:
         "pack_manifest": str(pack_manifest),
         "router_skill": str(router_skill),
         "wiki_index": str(wiki_index),
+        "routes_manifest": str(routes_manifest),
         "blueprints": [item["name"] for item in list_blueprints()],
         "complete": complete,
     }

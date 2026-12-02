@@ -1,0 +1,298 @@
+{
+  "schema": "legends.routes/v1",
+  "module": "legends-buzz",
+  "version": "0.2.0",
+  "updated": "2026-12-02",
+  "cost_tag": "$0",
+  "cost_usd": 0,
+  "upstream_targets": {
+    "block_buzz": "desktop-v0.5.30",
+    "block_buzz_app": "v1.0.11",
+    "nostr_nip29": "Jul-2026 (9010, 39005, subgroups parent/child, banner, hidden, naddr ?invite=)"
+  },
+  "mcp_catalog": {
+    "domain_count": 28,
+    "subcommand_count": 134,
+    "official_mcp_surfaces": [
+      "buzz-dev-mcp (block/buzz crates/buzz-dev-mcp, rmcp 3.4.1)",
+      "buzz-native (block/buzz-app .mcp.json -> bin/node scripts/native-mcp-client.mjs)"
+    ],
+    "ambient_mcp_required": false
+  },
+  "safety_policy": {
+    "safety_classes": [
+      "read_only",
+      "preview",
+      "mutation"
+    ],
+    "preview_first_confirm_flag": "--apply --confirm-plan <plan_sha256>",
+    "secret_redaction": true,
+    "redirects_disabled": true,
+    "windows_pe_cui_guard": true,
+    "symlink_chain_refusal": true,
+    "overwrite_guard": "--overwrite"
+  },
+  "routes": [
+    {
+      "id": "doctor",
+      "command": "doctor",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline_or_live_flag",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "local_resources",
+        "cli_inventory",
+        "desktop_pe_audit",
+        "relay_probe (--live)",
+        "membership_check (--live)"
+      ],
+      "description": "Verify Python 3.11+, knowledge pack integrity, Windows PE CUI safety, buzz CLI inventory, and optional live relay readiness and membership."
+    },
+    {
+      "id": "resources",
+      "command": "resources",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "local_resources"
+      ],
+      "description": "Emit verified paths for docs/AGENT-RECIPE.md, knowledge/buzz/pack.json, skills/cto-legends/SKILL.md, wiki/index.md, routes.json, and blueprints."
+    },
+    {
+      "id": "mcp-map",
+      "command": "mcp-map",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "offline_router"
+      ],
+      "description": "Query the complete 28-domain / 134-subcommand Block Buzz MCP-to-CLI reference map (including raw and channel_templates) and official MCP surface comparison."
+    },
+    {
+      "id": "nip29-inspect",
+      "command": "nip29-inspect",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "nip29_validator"
+      ],
+      "description": "Offline Jul-2026 NIP-29 parser and validator for kind:9010/39005 pin lists (e and a tags), kind:39000/9002 subgroup parent/child/banner/hidden metadata, subgroup cycle/asymmetry checks, and naddr1...?invite=<code> URIs."
+    },
+    {
+      "id": "cli-inventory",
+      "command": "cli-inventory",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "local_buzz_cli"
+      ],
+      "description": "Inspect the installed console buzz CLI binary (SHA-256, generation 0.5.x vs 1.0.0+, --format agent, NIP-FI, raw, and channel_templates support)."
+    },
+    {
+      "id": "desktop-audit",
+      "command": "desktop-audit",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "local_desktop_install"
+      ],
+      "description": "Audit Buzz Desktop 0.X/1.0 installations for Windows NTFS Buzz.exe/buzz.exe PE subsystem collisions, embedded WebView assets, and native-mcp-client.mjs presence."
+    },
+    {
+      "id": "relay-probe",
+      "command": "relay-probe",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "live_read",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "GET /_readiness",
+        "GET /health",
+        "GET / (Accept: application/nostr+json, NIP-11 + nip29.subgroups)",
+        "CORS Origin: tauri://localhost",
+        "GET /invite/*",
+        "WS /pair (RFC 6455 101)"
+      ],
+      "description": "Pinned-IP SSRF-guarded probe of all 6 Buzz relay production surfaces including NIP-11 nip29.subgroups and NIP-FI capability detection."
+    },
+    {
+      "id": "membership-check",
+      "command": "membership-check",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "live_read",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "relay_probe",
+        "buzz channels list",
+        "buzz channels unread"
+      ],
+      "description": "Verify authenticated relay membership and distinguish member access from residual 403 relay_membership_required and NIP-FI gates."
+    },
+    {
+      "id": "owner-access-audit",
+      "command": "owner-access-audit",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "live_read",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "membership_check",
+        "buzz channels members"
+      ],
+      "description": "Audit active shared channels on a Buzz relay to verify owner/admin governance coverage and flag duplicate shared channel names."
+    },
+    {
+      "id": "channel-snapshot",
+      "command": "channel-snapshot",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "live_read",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "buzz channels get",
+        "buzz channels members",
+        "buzz canvas get",
+        "buzz messages get"
+      ],
+      "description": "Capture a bounded operational snapshot of a channel's metadata, members, collaborative canvas, and recent messages."
+    },
+    {
+      "id": "thread-context",
+      "command": "thread-context",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "live_read",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "buzz messages get",
+        "buzz channels get"
+      ],
+      "description": "Walk Nostr kind:9 e-tags to isolate a connected reply thread without leaking unrelated shared-channel chatter."
+    },
+    {
+      "id": "media-inspect",
+      "command": "media-inspect",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "live_read",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "buzz messages get (NIP-92 imeta gate)",
+        "buzz media get (Blossom /media/<sha256>)"
+      ],
+      "description": "Verify a content-addressed Buzz attachment across 5 zero-trust gates (same-origin HTTPS, /media/<sha256>, NIP-92 imeta, SHA-256, magic bytes + XXE/zip-bomb guard) and extract bounded text/data."
+    },
+    {
+      "id": "message-canary-preview",
+      "command": "message-canary",
+      "safety_class": "preview",
+      "mutating": false,
+      "preview_first": true,
+      "requires_confirm_plan": false,
+      "network": "offline_plan",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "plan_sha256"
+      ],
+      "description": "Default zero-write preview mode for message-canary returning deterministic plan_sha256 before any relay write."
+    },
+    {
+      "id": "message-canary-apply",
+      "command": "message-canary --apply --confirm-plan <sha256>",
+      "safety_class": "mutation",
+      "mutating": true,
+      "preview_first": true,
+      "requires_confirm_plan": true,
+      "network": "live_write",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "buzz messages send",
+        "buzz messages get",
+        "buzz reactions add",
+        "buzz reactions remove",
+        "buzz messages delete (finally cleanup)"
+      ],
+      "description": "Execute the hash-locked disposable message canary with guaranteed finally-block cleanup deletion."
+    },
+    {
+      "id": "relay-upgrade-plan",
+      "command": "relay-upgrade-plan",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "offline_planner"
+      ],
+      "description": "Generate an 8-gate zero-downtime self-hosted Buzz relay upgrade and isolated --internal Docker migration rehearsal plan."
+    },
+    {
+      "id": "blueprint",
+      "command": "blueprint",
+      "safety_class": "read_only",
+      "mutating": false,
+      "preview_first": false,
+      "requires_confirm_plan": false,
+      "network": "offline",
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "surfaces": [
+        "offline_blueprints"
+      ],
+      "description": "List or render production Docker Compose, invite-edge, Postgres migration preflight, isolated ACP launcher, and SQLite outbox blueprints (optional --output guarded by --overwrite)."
+    }
+  ]
+}

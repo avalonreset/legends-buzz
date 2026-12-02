@@ -29,6 +29,7 @@ REQUIRED_DATA = [
     "legends_buzz/_data/skills/cto-legends/SKILL.md",
     "legends_buzz/_data/SECURITY.md",
     "legends_buzz/_data/CHANGELOG.md",
+    "legends_buzz/_data/routes.json",
 ]
 
 
