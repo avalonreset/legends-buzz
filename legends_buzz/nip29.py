@@ -15,6 +15,7 @@ Supports:
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import struct
 from typing import Any
@@ -69,6 +70,8 @@ _CONTROL_OR_SPACE_RE = re.compile(r"[\x00-\x20\x7f]")
 
 _MAX_BECH32_LEN = 2048
 _MAX_TLV_RELAYS = 32
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_NUMERIC_OR_HEX_LABEL_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)$")
 
 
 def _validation_error(message: str) -> Exception:
@@ -186,19 +189,97 @@ def _validate_address_coord(coord: str) -> dict[str, Any]:
     }
 
 
-def _validate_display_url(url: str, *, field_name: str) -> str:
-    cleaned = str(url or "").strip()
-    if not cleaned or _CONTROL_OR_SPACE_RE.search(cleaned):
-        raise _validation_error(f"Invalid NIP-29 {field_name} URL: empty or contains control/whitespace characters.")
-    parsed = urllib.parse.urlsplit(cleaned)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("https", "http") or not parsed.hostname:
+def _has_control_or_whitespace(value: str) -> bool:
+    return bool(_CONTROL_OR_SPACE_RE.search(value)) or any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value
+    )
+
+
+def _is_non_global_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None and _is_non_global_ip(addr.ipv4_mapped):
+            return True
+        if addr.sixtofour is not None and _is_non_global_ip(addr.sixtofour):
+            return True
+    if (
+        not addr.is_global
+        or addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_unspecified
+        or addr.is_reserved
+    ):
+        return True
+    if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NETWORK:
+        return True
+    return False
+
+
+def _validate_public_hostname(hostname: str, *, field_name: str) -> None:
+    raw_host = str(hostname or "")
+    host = raw_host.rstrip(".").lower()
+    if not host or "%" in host or "\\" in host or _has_control_or_whitespace(host):
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: invalid hostname.")
+    if host in ("localhost", "local") or host.endswith(".localhost") or host.endswith(".local"):
         raise _validation_error(
-            f"Invalid NIP-29 {field_name} URL: must use http:// or https:// with a valid hostname."
+            f"Invalid NIP-29 {field_name} URL: local/loopback hostname '{host}' is not permitted."
         )
-    if parsed.username or parsed.password:
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        if all(_NUMERIC_OR_HEX_LABEL_RE.fullmatch(label) for label in labels):
+            raise _validation_error(
+                f"Invalid NIP-29 {field_name} URL: non-canonical numeric IP literal '{host}' is not permitted."
+            )
+        return
+    if _is_non_global_ip(ip_obj):
+        raise _validation_error(
+            f"Invalid NIP-29 {field_name} URL: non-global IP address '{host}' is not permitted."
+        )
+
+
+def _validate_display_url(url: str, *, field_name: str) -> str:
+    raw = str(url or "")
+    if not raw or _has_control_or_whitespace(raw) or "\\" in raw:
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: empty or contains control/whitespace characters.")
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    if scheme != "https" or not parsed.hostname:
+        raise _validation_error(
+            f"Invalid NIP-29 {field_name} URL: must use https:// with a valid public hostname."
+        )
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise _validation_error(f"Invalid NIP-29 {field_name} URL: must not embed credentials.")
-    return cleaned
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: invalid port ({exc}).") from exc
+    _validate_public_hostname(parsed.hostname, field_name=field_name)
+    return raw
+
+
+def _validate_relay_hint_url(url: str, *, field_name: str) -> str:
+    raw = str(url or "")
+    if not raw or _has_control_or_whitespace(raw) or "\\" in raw:
+        raise _validation_error(f"Invalid NIP-29 {field_name}: empty or contains control/whitespace characters.")
+    if "#" in raw:
+        raise _validation_error(f"Invalid NIP-29 {field_name}: must not contain a URL fragment ('#').")
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    if scheme != "wss" or not parsed.hostname:
+        raise _validation_error(
+            f"Invalid NIP-29 {field_name}: must use wss:// with a valid public hostname."
+        )
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise _validation_error(f"Invalid NIP-29 {field_name}: must not embed credentials.")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise _validation_error(f"Invalid NIP-29 {field_name}: invalid port ({exc}).") from exc
+    _validate_public_hostname(parsed.hostname, field_name=field_name)
+    return raw
 
 
 def encode_naddr(
@@ -315,12 +396,10 @@ def parse_nip29_invite_uri(uri: str) -> dict[str, Any]:
             if len(relays) >= _MAX_TLV_RELAYS:
                 raise _validation_error("naddr exceeds maximum relay TLV entries.")
             try:
-                relay_url = val.decode("utf-8").strip()
+                relay_url = val.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise _validation_error("Invalid UTF-8 in naddr relay TLV.") from exc
-            if not relay_url:
-                raise _validation_error("Empty relay URL in naddr TLV.")
-            relays.append(relay_url)
+            relays.append(_validate_relay_hint_url(relay_url, field_name="naddr relay TLV"))
         elif tlv_type == 2:
             if len(val) != 32:
                 raise _validation_error(f"Invalid naddr author TLV length ({len(val)} bytes; expected 32).")
@@ -341,6 +420,10 @@ def parse_nip29_invite_uri(uri: str) -> dict[str, Any]:
         raise _validation_error("Incomplete NIP-19 naddr TLV: identifier (type 0), author (type 2), and kind (type 3) are required.")
     if not identifier or _CONTROL_OR_SPACE_RE.search(identifier):
         raise _validation_error("Invalid or empty group identifier in naddr TLV.")
+    if kind != NIP29_KIND_GROUP_METADATA:
+        raise _validation_error(
+            f"Invalid NIP-29 invite naddr kind {kind}: expected kind {NIP29_KIND_GROUP_METADATA} (group metadata)."
+        )
 
     join_tags: list[list[str]] = [["h", identifier]]
     if invite_code is not None:
@@ -409,7 +492,12 @@ def parse_pin_list_event(event: dict[str, Any]) -> dict[str, Any]:
             ev_id = str(tag[1]).strip().lower()
             if not _HEX64_RE.fullmatch(ev_id):
                 raise _validation_error(f"Invalid 64-hex event ID in pin-list 'e' tag: {tag[1]!r}")
-            relay_hint = str(tag[2]).strip() if len(tag) >= 3 and str(tag[2]).strip() else None
+            raw_relay = str(tag[2]) if len(tag) >= 3 and tag[2] is not None else ""
+            relay_hint = (
+                _validate_relay_hint_url(raw_relay, field_name="pin-list 'e' tag relay hint")
+                if raw_relay != ""
+                else None
+            )
             ref_key = f"e:{ev_id}"
             if ref_key in seen_refs:
                 duplicate_refs.append(ref_key)
@@ -426,7 +514,12 @@ def parse_pin_list_event(event: dict[str, Any]) -> dict[str, Any]:
             if len(tag) < 2:
                 raise _validation_error("Malformed 'a' tag in NIP-29 pin list: missing addressable coordinate.")
             parsed_coord = _validate_address_coord(str(tag[1]))
-            relay_hint = str(tag[2]).strip() if len(tag) >= 3 and str(tag[2]).strip() else None
+            raw_relay = str(tag[2]) if len(tag) >= 3 and tag[2] is not None else ""
+            relay_hint = (
+                _validate_relay_hint_url(raw_relay, field_name="pin-list 'a' tag relay hint")
+                if raw_relay != ""
+                else None
+            )
             coord = parsed_coord["coordinate"]
             ref_key = f"a:{coord}"
             if ref_key in seen_refs:
@@ -477,11 +570,21 @@ def build_update_pin_list_event(
         if isinstance(entry, tuple) and len(entry) >= 2:
             tag_type = str(entry[0]).strip().lower()
             ref = str(entry[1]).strip()
-            relay = str(entry[2]).strip() if len(entry) >= 3 and entry[2] else None
+            raw_relay = str(entry[2]) if len(entry) >= 3 and entry[2] is not None else ""
+            relay = (
+                _validate_relay_hint_url(raw_relay, field_name="pin-list relay hint")
+                if raw_relay != ""
+                else None
+            )
         elif isinstance(entry, dict):
             tag_type = str(entry.get("type", "")).strip().lower()
             ref = str(entry.get("ref") or entry.get("event_id") or entry.get("coordinate") or "").strip()
-            relay = str(entry.get("relay") or "").strip() or None
+            raw_relay = str(entry.get("relay")) if entry.get("relay") is not None else ""
+            relay = (
+                _validate_relay_hint_url(raw_relay, field_name="pin-list relay hint")
+                if raw_relay != ""
+                else None
+            )
         else:
             raise _validation_error("Pin entry must be a (type, ref[, relay]) tuple or dict.")
 
@@ -543,9 +646,9 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
             name = str(tag[1])
         elif t_name == "about" and len(tag) >= 2:
             about = str(tag[1])
-        elif t_name == "picture" and len(tag) >= 2 and str(tag[1]).strip():
+        elif t_name == "picture" and len(tag) >= 2 and tag[1] is not None and str(tag[1]) != "":
             picture = _validate_display_url(str(tag[1]), field_name="picture")
-        elif t_name == "banner" and len(tag) >= 2 and str(tag[1]).strip():
+        elif t_name == "banner" and len(tag) >= 2 and tag[1] is not None and str(tag[1]) != "":
             banner = _validate_display_url(str(tag[1]), field_name="banner")
         elif t_name == "parent":
             if len(tag) < 2 or not str(tag[1]).strip():
@@ -581,6 +684,12 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
         raise _validation_error(
             f"NIP-29 subgroup cycle rejected: group '{group_id}' lists '{parent}' as both parent and child."
         )
+
+    for flag_a, flag_b in (("public", "private"), ("open", "closed"), ("restricted", "unrestricted")):
+        if flag_a in flags and flag_b in flags:
+            raise _validation_error(
+                f"Contradictory NIP-29 group metadata flags for '{group_id}': cannot combine '{flag_a}' and '{flag_b}'."
+            )
 
     hidden = "hidden" in flags
     private = "private" in flags

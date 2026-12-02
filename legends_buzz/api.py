@@ -835,7 +835,9 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
 
     bin_path = Path(resolved["path"])
     bin_sha256 = hashlib.sha256(bin_path.read_bytes()).hexdigest()
-    help_res = run_buzz_cli(["--help"], buzz_bin=resolved["path"], timeout=10.0)
+    probe_budget = 10.0
+    probe_start = time.monotonic()
+    help_res = run_buzz_cli(["--help"], buzz_bin=resolved["path"], timeout=probe_budget)
 
     known_groups = {item["domain"] for item in MCP_DOMAINS}
     discovered_groups: list[str] = []
@@ -849,7 +851,29 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
     supports_format_agent = "agent:" in help_text or "'agent'" in help_text
     supports_federated_identity = "BUZZ_FEDERATED_IDENTITY_TOKEN" in help_text
     supports_raw = "raw" in discovered_groups
-    supports_channel_templates = "--template" in help_text or "channel-templates" in help_text
+    supports_channel_templates = (
+        "--template" in help_text
+        or "--templates-file" in help_text
+        or "channel-templates" in help_text
+    )
+    if not supports_channel_templates and "channels" in discovered_groups:
+        remaining = probe_budget - (time.monotonic() - probe_start)
+        if remaining > 0.25:
+            try:
+                ch_help_res = run_buzz_cli(
+                    ["channels", "create", "--help"],
+                    buzz_bin=resolved["path"],
+                    timeout=remaining,
+                )
+                ch_help_text = ch_help_res["stdout"]
+                if ch_help_res["ok"] and (
+                    "--template" in ch_help_text
+                    or "--templates-file" in ch_help_text
+                    or "channel-templates" in ch_help_text
+                ):
+                    supports_channel_templates = True
+            except BuzzOperationError:
+                supports_channel_templates = False
     has_1x_domains = any(group in discovered_groups for group in ("sidebar", "huddles", "projects", "auth", "raw"))
     generation = "1.0.0+" if (has_1x_domains or supports_format_agent) else "0.5.x"
 

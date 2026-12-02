@@ -90,7 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mcp_p.add_argument("--domain", default=None, help="Filter to a single Buzz command domain (e.g. messages, projects, raw).")
     mcp_p.add_argument("--intent", default=None, help="Search subcommands by natural-language intent.")
-    mcp_p.add_argument("--format", choices=("json", "markdown"), default="json", help="Output format (json or markdown).")
+    mcp_p.add_argument("--format", choices=("json", "markdown"), default=None, help="Output format (json or markdown; default: json).")
+    mcp_p.add_argument("--json", action="store_true", help="Convenience alias for --format json.")
     mcp_p.add_argument("--output", type=Path, default=None, help="Optional file path to write output.")
     mcp_p.add_argument("--overwrite", action="store_true", help="Overwrite --output file if it already exists.")
 
@@ -230,7 +231,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     upg_p.add_argument("--relay", default=None, help="Target Buzz relay URL.")
     upg_p.add_argument("--target-digest", default=None, help="Candidate image digest (ghcr.io/block/buzz@sha256:...).")
-    upg_p.add_argument("--format", choices=("json", "markdown"), default="json", help="Output format.")
+    upg_p.add_argument("--format", choices=("json", "markdown"), default=None, help="Output format (json or markdown; default: json).")
+    upg_p.add_argument("--json", action="store_true", help="Convenience alias for --format json.")
 
     bp_p = sub.add_parser("blueprint", help="List or render production server, migration, ACP agent, and bridge blueprints.")
     bp_p.add_argument("--list", action="store_true", help="List all available blueprints.")
@@ -264,8 +266,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report["ok"] else 1
 
         if args.command == "mcp-map":
+            if args.json and args.format == "markdown":
+                raise BuzzValidationError("Cannot combine --json with --format markdown.")
+            output_fmt = "json" if args.json or args.format is None else args.format
             payload = query_mcp_map(domain=args.domain, intent=args.intent)
-            if args.format == "markdown":
+            if output_fmt == "markdown":
                 md = render_mcp_map_markdown(payload)
                 if args.output is not None:
                     _safe_write_file(args.output, md, overwrite=args.overwrite)
@@ -400,8 +405,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "relay-upgrade-plan":
+            if args.json and args.format == "markdown":
+                raise BuzzValidationError("Cannot combine --json with --format markdown.")
+            output_fmt = "json" if args.json or args.format is None else args.format
             plan = build_relay_upgrade_plan(relay_url=args.relay, target_digest=args.target_digest)
-            if args.format == "markdown":
+            if output_fmt == "markdown":
                 lines = [
                     "# Block Buzz Zero-Downtime Relay Upgrade Plan",
                     "",

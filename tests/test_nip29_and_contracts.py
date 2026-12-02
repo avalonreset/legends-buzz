@@ -32,6 +32,7 @@ from legends_buzz.nip29 import (
     NIP29_KIND_GROUP_PINNED_EVENTS,
     NIP29_KIND_JOIN_REQUEST,
     NIP29_KIND_UPDATE_PIN_LIST,
+    _bech32_encode_tlv,
     build_join_request_event,
     build_subgroup_tree,
     build_update_pin_list_event,
@@ -190,6 +191,75 @@ class Nip29SubgroupBannerAndHiddenTests(unittest.TestCase):
             parse_group_metadata_event(
                 {"kind": 39000, "tags": [["d", "sub"], ["banner", "https://user:pass@evil.example.com/b.png"]]}
             )
+
+    def test_display_url_requires_https_and_blocks_ssrf_and_non_global_ips(self) -> None:
+        # Valid public HTTPS hostname and public global IP pass for banner and picture
+        ok_ev = parse_group_metadata_event(
+            {
+                "kind": 39000,
+                "tags": [
+                    ["d", "pub-ok"],
+                    ["banner", "https://cdn.example.com/banner.png"],
+                    ["picture", "https://93.184.216.34/icon.png"],
+                ],
+            }
+        )
+        self.assertTrue(ok_ev["ok"])
+        self.assertEqual(ok_ev["banner"], "https://cdn.example.com/banner.png")
+        self.assertEqual(ok_ev["picture"], "https://93.184.216.34/icon.png")
+
+        bad_urls = [
+            "http://cdn.example.com/banner.png",
+            "http://127.0.0.1/evil.png",
+            "https://127.0.0.1/evil.png",
+            "https://127.255.255.254/evil.png",
+            "http://169.254.169.254/latest/meta-data/",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/evil.png",
+            "https://[fe80::1]/evil.png",
+            "https://[::]/evil.png",
+            "https://[::ffff:127.0.0.1]/evil.png",
+            "https://[::ffff:169.254.169.254]/evil.png",
+            "https://[::ffff:10.0.0.1]/evil.png",
+            "https://10.0.0.1/internal.png",
+            "https://172.16.0.1/internal.png",
+            "https://192.168.1.1/internal.png",
+            "https://100.64.0.1/cgnat.png",
+            "https://0.0.0.0/unspec.png",
+            "https://localhost/evil.png",
+            "https://sub.localhost/evil.png",
+            "https://localhost./evil.png",
+            "https://printer.local/evil.png",
+            "https://printer.local./evil.png",
+            "https://user:pass@cdn.example.com/banner.png",
+            "https://:@cdn.example.com/banner.png",
+            "https://cdn.example.com/banner.png\r\nX-Evil: 1",
+            "https://cdn.example.com/banner.png\n",
+            "https://cdn.example.com/bad path.png",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "https://2130706433/decimal-loopback.png",
+            "https://0x7f000001/hex-loopback.png",
+            "https://127.1/short-loopback.png",
+        ]
+        for field in ("banner", "picture"):
+            for bad_url in bad_urls:
+                with self.subTest(field=field, url=bad_url):
+                    with self.assertRaises(BuzzValidationError):
+                        parse_group_metadata_event(
+                            {"kind": 39000, "tags": [["d", "g1"], [field, bad_url]]}
+                        )
+
+    def test_group_metadata_rejects_contradictory_flags(self) -> None:
+        contradictions = [
+            [["d", "g1"], ["public"], ["private"]],
+            [["d", "g1"], ["open"], ["closed"]],
+            [["d", "g1"], ["restricted"], ["unrestricted"]],
+        ]
+        for tags in contradictions:
+            with self.subTest(tags=tags):
+                with self.assertRaises(BuzzValidationError):
+                    parse_group_metadata_event({"kind": 39000, "tags": tags})
 
     def test_build_subgroup_tree_valid_cycle_dangling_and_asymmetry(self) -> None:
         valid_tree = build_subgroup_tree(
@@ -366,6 +436,107 @@ class Nip29InviteUriTests(unittest.TestCase):
             with self.subTest(uri=bad[:80]):
                 with self.assertRaises(BuzzValidationError):
                     parse_nip29_invite_uri(bad)
+
+    def test_nip19_tlv_relays_and_pin_list_relay_hints_validated(self) -> None:
+        bad_relays = [
+            "javascript:alert(1)",
+            "data:text/plain,evil",
+            "http://127.0.0.1:8080\r\nX-Evil: 1",
+            "http://buzz.example.com",
+            "https://buzz.example.com",
+            "ws://buzz.example.com",
+            "wss://buzz.example.com\r\nX-Evil: 1",
+            "wss://buzz.example.com\n",
+            "wss://buzz.example.com/bad space",
+            "wss://buzz.example.com#frag",
+            "wss://user:pass@buzz.example.com",
+            "wss://localhost",
+            "wss://sub.localhost",
+            "wss://relay.local",
+            "wss://127.0.0.1",
+            "wss://169.254.169.254",
+            "wss://10.0.0.1",
+            "wss://172.16.0.1",
+            "wss://192.168.1.1",
+            "wss://0.0.0.0",
+            "wss://[::1]",
+            "wss://[::ffff:127.0.0.1]",
+        ]
+        import struct as _struct
+
+        for bad_relay in bad_relays:
+            with self.subTest(tlv_relay=bad_relay):
+                # Build raw NIP-19 TLV bytes directly so trailing control/whitespace chars are preserved
+                d_bytes = b"ops-room"
+                r_bytes = bad_relay.encode("utf-8")
+                pk_bytes = bytes.fromhex(SAMPLE_PUBKEY)
+                raw_tlv = (
+                    bytes([0, len(d_bytes)])
+                    + d_bytes
+                    + bytes([1, len(r_bytes)])
+                    + r_bytes
+                    + bytes([2, len(pk_bytes)])
+                    + pk_bytes
+                    + bytes([3, 4])
+                    + _struct.pack(">I", 39000)
+                )
+                malicious_uri = _bech32_encode_tlv("naddr", raw_tlv)
+                with self.assertRaises(BuzzValidationError):
+                    parse_nip29_invite_uri(malicious_uri)
+
+            with self.subTest(pin_e_relay=bad_relay):
+                with self.assertRaises(BuzzValidationError):
+                    parse_pin_list_event(
+                        {"kind": 9010, "tags": [["h", "ops"], ["e", SAMPLE_EV_1, bad_relay]]}
+                    )
+
+            with self.subTest(pin_a_relay=bad_relay):
+                with self.assertRaises(BuzzValidationError):
+                    parse_pin_list_event(
+                        {"kind": 39005, "tags": [["d", "ops"], ["a", SAMPLE_COORD, bad_relay]]}
+                    )
+
+        # Empty string relay placeholder in pin-list tag index 2 remains valid (relay: None)
+        placeholder = parse_pin_list_event(
+            {"kind": 9010, "tags": [["h", "ops"], ["e", SAMPLE_EV_1, ""], ["a", SAMPLE_COORD, ""]]}
+        )
+        self.assertTrue(placeholder["ok"])
+        self.assertIsNone(placeholder["pins"][0]["relay"])
+        self.assertIsNone(placeholder["pins"][1]["relay"])
+
+        # Whitespace-only or control-only relay hint is rejected
+        for ws_relay in ("   ", "\r\n"):
+            with self.assertRaises(BuzzValidationError):
+                parse_pin_list_event({"kind": 9010, "tags": [["h", "ops"], ["e", SAMPLE_EV_1, ws_relay]]})
+
+        # Builder also rejects invalid relay hints
+        with self.assertRaises(BuzzValidationError):
+            build_update_pin_list_event("ops", [("e", SAMPLE_EV_1, "javascript:alert(1)")])
+
+    def test_invite_uri_rejects_non_39000_naddr(self) -> None:
+        article_naddr = encode_naddr(
+            identifier="longform-article",
+            pubkey_hex=SAMPLE_PUBKEY,
+            kind=30023,
+            relays=["wss://buzz.example.com"],
+        )
+        article_with_invite = encode_naddr(
+            identifier="longform-article",
+            pubkey_hex=SAMPLE_PUBKEY,
+            kind=30023,
+            relays=["wss://buzz.example.com"],
+            invite_code="INV-2026",
+        )
+        for bad_uri in (article_naddr, article_with_invite):
+            with self.subTest(uri=bad_uri[:60]):
+                with self.assertRaises(BuzzValidationError):
+                    parse_nip29_invite_uri(bad_uri)
+
+        err_buf = io.StringIO()
+        with mock.patch("sys.stderr", err_buf):
+            rc = cli_main(["nip29-inspect", "--invite-uri", article_with_invite])
+        self.assertEqual(rc, 2)
+        self.assertIn("BuzzValidationError", err_buf.getvalue())
 
     def test_cli_nip29_inspect_invite_and_events(self) -> None:
         uri = encode_naddr("ops-room", SAMPLE_PUBKEY, 39000, ["wss://buzz.example.com"], invite_code="ABC-123")

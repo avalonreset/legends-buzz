@@ -24,6 +24,7 @@ from legends_buzz.api import (
     _safe_parse_xml_bytes,
     channel_snapshot,
     classify_key,
+    cli_inventory,
     inspect_media_attachment,
     membership_check,
     message_canary,
@@ -193,6 +194,136 @@ class DesktopPeAndAssetAuditTests(unittest.TestCase):
             self.assertTrue(collision_audit["ntfs_case_collision_detected"])
             codes = [item["code"] for item in collision_audit["findings"]]
             self.assertIn("ntfs_buzz_exe_case_collision", codes)
+
+    def test_audit_desktop_install_isolated_1x_layout_and_collision_variants(self) -> None:
+        gui_bytes = _build_synthetic_pe(
+            2,
+            b"<html>index.html</html> assets/MainScreen-AbCdEf12.js assets/theme-98765432.css",
+        )
+        empty_gui_bytes = _build_synthetic_pe(2, b"no embedded webview assets here")
+        cui_bytes = _build_synthetic_pe(3, b"Buzz CLI")
+
+        # Case 1: Clean isolated Buzz-1.0 install (Buzz.exe GUI + bin/buzz.exe CUI, no 0.x buzz-desktop.exe)
+        with tempfile.TemporaryDirectory() as tmp:
+            iso_root = Path(tmp) / "Buzz-1.0"
+            (iso_root / "bin").mkdir(parents=True)
+            (iso_root / "Buzz.exe").write_bytes(gui_bytes)
+            (iso_root / "bin" / "buzz.exe").write_bytes(cui_bytes)
+
+            audit = audit_desktop_install(install_dir=iso_root)
+            self.assertTrue(audit["ok"])
+            self.assertTrue(audit["healthy"])
+            self.assertFalse(audit["ntfs_case_collision_detected"])
+            self.assertEqual(audit["layout"], "isolated_1x")
+            self.assertEqual(audit["findings"], [])
+
+        # Case 2: Isolated Buzz-1.0 with empty-asset GUI binary still flags missing_embedded_frontend_assets
+        with tempfile.TemporaryDirectory() as tmp:
+            iso_empty = Path(tmp) / "Buzz-1.0-empty"
+            (iso_empty / "bin").mkdir(parents=True)
+            (iso_empty / "Buzz.exe").write_bytes(empty_gui_bytes)
+            (iso_empty / "bin" / "buzz.exe").write_bytes(cui_bytes)
+
+            audit_empty = audit_desktop_install(install_dir=iso_empty)
+            self.assertFalse(audit_empty["healthy"])
+            self.assertFalse(audit_empty["ntfs_case_collision_detected"])
+            self.assertIn("missing_embedded_frontend_assets", [f["code"] for f in audit_empty["findings"]])
+
+        # Case 3: True collision - buzz-desktop.exe co-located even when bin/buzz.exe exists
+        with tempfile.TemporaryDirectory() as tmp:
+            mixed = Path(tmp) / "Buzz-mixed"
+            (mixed / "bin").mkdir(parents=True)
+            (mixed / "buzz-desktop.exe").write_bytes(gui_bytes)
+            (mixed / "Buzz.exe").write_bytes(gui_bytes)
+            (mixed / "bin" / "buzz.exe").write_bytes(cui_bytes)
+
+            audit_mixed = audit_desktop_install(install_dir=mixed)
+            self.assertFalse(audit_mixed["healthy"])
+            self.assertTrue(audit_mixed["ntfs_case_collision_detected"])
+            self.assertEqual(audit_mixed["layout"], "ntfs_collision")
+
+        # Case 4: True collision - GUI Buzz.exe without CUI bin/buzz.exe
+        with tempfile.TemporaryDirectory() as tmp:
+            no_bin = Path(tmp) / "Buzz-nobin"
+            no_bin.mkdir(parents=True)
+            (no_bin / "Buzz.exe").write_bytes(gui_bytes)
+
+            audit_nobin = audit_desktop_install(install_dir=no_bin)
+            self.assertFalse(audit_nobin["healthy"])
+            self.assertTrue(audit_nobin["ntfs_case_collision_detected"])
+
+        # Case 5: True collision - GUI Buzz.exe placed directly in default Programs\Buzz root
+        with tempfile.TemporaryDirectory() as tmp:
+            default_dir = Path(tmp) / "Buzz"
+            (default_dir / "bin").mkdir(parents=True)
+            (default_dir / "Buzz.exe").write_bytes(gui_bytes)
+            (default_dir / "bin" / "buzz.exe").write_bytes(cui_bytes)
+
+            with mock.patch("legends_buzz.desktop.default_buzz_install_dir", return_value=default_dir):
+                audit_default = audit_desktop_install(install_dir=default_dir)
+            self.assertFalse(audit_default["healthy"])
+            self.assertTrue(audit_default["ntfs_case_collision_detected"])
+
+
+class CliInventoryTests(unittest.TestCase):
+    def test_cli_inventory_probes_channels_create_help_for_templates(self) -> None:
+        top_help = (
+            "Usage: buzz [OPTIONS] <COMMAND>\n"
+            "Commands:\n"
+            "  channels  Manage channels\n"
+            "  projects  Manage projects\n"
+            "Options:\n"
+            "  --format <FMT>  [possible values: text, json, 'agent']\n"
+            "  BUZZ_FEDERATED_IDENTITY_TOKEN\n"
+        )
+        ch_create_help = (
+            "Create a new channel\n"
+            "Options:\n"
+            "      --template <TEMPLATE>        Apply a desktop-local channel template\n"
+            "      --templates-file <PATH>      Override the channel-templates.json path\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "buzz.exe"
+            fake_bin.write_bytes(_build_synthetic_pe(3, b"fake-buzz-cli"))
+            resolved = {
+                "found": True,
+                "source": "explicit",
+                "path": str(fake_bin),
+                "rejected_gui_collisions": [],
+            }
+
+            def fake_run(args, **kwargs):
+                if args == ["--help"]:
+                    return {"ok": True, "exit_code": 0, "stdout": top_help, "stderr": "", "json": None}
+                if args == ["channels", "create", "--help"]:
+                    return {"ok": True, "exit_code": 0, "stdout": ch_create_help, "stderr": "", "json": None}
+                raise AssertionError(f"Unexpected buzz CLI invocation: {args}")
+
+            with (
+                mock.patch("legends_buzz.api.resolve_buzz_binary", return_value=resolved),
+                mock.patch("legends_buzz.api.run_buzz_cli", side_effect=fake_run) as mocked_run,
+            ):
+                inv = cli_inventory(buzz_bin=fake_bin)
+            self.assertTrue(inv["ok"])
+            self.assertTrue(inv["supports_channel_templates"])
+            self.assertEqual(inv["generation"], "1.0.0+")
+            self.assertEqual(mocked_run.call_count, 2)
+
+            # Older binary without --template in channels create --help
+            def fake_run_old(args, **kwargs):
+                if args == ["--help"]:
+                    return {"ok": True, "exit_code": 0, "stdout": top_help, "stderr": "", "json": None}
+                if args == ["channels", "create", "--help"]:
+                    return {"ok": True, "exit_code": 0, "stdout": "Create a new channel\n  --name <NAME>\n", "stderr": "", "json": None}
+                raise AssertionError(f"Unexpected buzz CLI invocation: {args}")
+
+            with (
+                mock.patch("legends_buzz.api.resolve_buzz_binary", return_value=resolved),
+                mock.patch("legends_buzz.api.run_buzz_cli", side_effect=fake_run_old),
+            ):
+                inv_old = cli_inventory(buzz_bin=fake_bin)
+            self.assertTrue(inv_old["ok"])
+            self.assertFalse(inv_old["supports_channel_templates"])
 
 
 class McpMapAndBlueprintTests(unittest.TestCase):
@@ -605,6 +736,26 @@ class CliSmokeTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         parsed = json.loads(buf.getvalue())
         self.assertEqual(parsed["domain_count"], 1)
+
+    def test_cli_json_alias_on_mcp_map_and_relay_upgrade_plan(self) -> None:
+        buf_mcp = io.StringIO()
+        with mock.patch("sys.stdout", buf_mcp):
+            rc_mcp = cli_main(["mcp-map", "--json"])
+        self.assertEqual(rc_mcp, 0)
+        parsed_mcp = json.loads(buf_mcp.getvalue())
+        self.assertEqual(parsed_mcp["domain_count"], 28)
+
+        buf_upg = io.StringIO()
+        with mock.patch("sys.stdout", buf_upg):
+            rc_upg = cli_main(["relay-upgrade-plan", "--relay", "https://buzz.example.com", "--json"])
+        self.assertEqual(rc_upg, 0)
+        parsed_upg = json.loads(buf_upg.getvalue())
+        self.assertEqual(len(parsed_upg["gates"]), 8)
+
+        # Combining --json with --format markdown fails closed with exit 2
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(cli_main(["mcp-map", "--format", "markdown", "--json"]), 2)
+            self.assertEqual(cli_main(["relay-upgrade-plan", "--format", "markdown", "--json"]), 2)
 
     def test_cli_output_fail_closed_unless_overwrite(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
