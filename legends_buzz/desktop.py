@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import sys
 from typing import Any
@@ -17,8 +18,19 @@ _MACOS_SYSTEM_SYMLINKS = frozenset({Path("/var"), Path("/tmp"), Path("/etc")})
 
 
 def _is_reparse_link(p: Path) -> bool:
-    """Return True if path is a symlink or a Windows NTFS directory junction."""
-    return p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)())
+    """Return True if path is a symlink or a Windows NTFS directory junction (Python 3.11+)."""
+    if p.is_symlink():
+        return True
+    is_junc = getattr(p, "is_junction", None)
+    if callable(is_junc):
+        return bool(is_junc())
+    if os.name == "nt":
+        try:
+            st = os.lstat(p)
+            return bool(getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003))
+        except OSError:
+            return False
+    return False
 
 
 def _check_no_symlink_chain(path: Path) -> None:

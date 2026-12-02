@@ -357,7 +357,9 @@ class H2ReparseLinkAndNtfsJunctionTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, f"mklink /J failed: {proc.stdout} {proc.stderr}")
             try:
-                self.assertTrue(getattr(junc_dir, "is_junction", lambda: False)())
+                from legends_buzz.api import _is_reparse_link
+
+                self.assertTrue(_is_reparse_link(junc_dir))
 
                 # Direct junction and child under junction refused by check_no_symlink_chain
                 with self.assertRaises(BuzzSecurityError):
