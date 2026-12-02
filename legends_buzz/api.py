@@ -27,7 +27,12 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-from .desktop import audit_desktop_install, default_buzz_install_dir, inspect_pe_file
+from .desktop import (
+    audit_desktop_install,
+    default_buzz_install_dir,
+    inspect_pe_file,
+    sha256_file_bounded,
+)
 from .mcp_map import MCP_DOMAINS, mcp_domain_count, mcp_subcommand_count
 from .nip29 import (
     NIP29_KIND_EDIT_METADATA,
@@ -51,13 +56,16 @@ MAX_ENV_FILE_BYTES = 64 * 1024
 MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 _BECH32_CHARSET = set("qpzry9x8gf2tvdw0s3jn54khce6mua7l")
-_NSEC_RE = re.compile(r"\bnsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,120}\b", re.IGNORECASE)
+_NSEC_RE = re.compile(
+    r"(?<![A-Za-z0-9])nsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20,120}(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 _HEX64_ENV_RE = re.compile(
-    r"((?:BUZZ_PRIVATE_KEY|BUZZ_PRIVATE_KEY_HEX|BUZZ_NSEC|private_key)\s*[=:]\s*['\"]?)([0-9a-fA-F]{64})\b",
+    r"((?:BUZZ_PRIVATE_KEY|BUZZ_PRIVATE_KEY_HEX|BUZZ_NSEC|private_key)\s*[=:]\s*['\"]?)([0-9a-fA-F]{64})(?![0-9a-fA-F])",
     re.IGNORECASE,
 )
 _TOKEN_ENV_RE = re.compile(
-    r"((?:BUZZ_FEDERATED_IDENTITY_TOKEN|Authorization|Bearer)\s*[=:]?\s*['\"]?)([A-Za-z0-9._~+/=-]{16,})\b",
+    r"((?:BUZZ_FEDERATED_IDENTITY_TOKEN|Authorization|Bearer)\s*[=:]?\s*['\"]?)([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])",
     re.IGNORECASE,
 )
 
@@ -188,16 +196,21 @@ def classify_key(value: str | None) -> dict[str, Any]:
 _MACOS_SYSTEM_SYMLINKS = frozenset({Path("/var"), Path("/tmp"), Path("/etc")})
 
 
+def _is_reparse_link(p: Path) -> bool:
+    """Return True if path is a symlink or a Windows NTFS directory junction."""
+    return p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)())
+
+
 def check_no_symlink_chain(path: Path) -> None:
-    """Verify neither the target path nor any non-system parent directory is a symlink."""
+    """Verify neither the target path nor any non-system parent directory is a symlink or NTFS junction."""
     target = Path(path).expanduser()
-    if target.is_symlink():
-        raise BuzzSecurityError(f"Refusing symlinked path: {target}")
+    if _is_reparse_link(target):
+        raise BuzzSecurityError(f"Refusing symlink or junction path: {target}")
     for parent in target.absolute().parents:
         if sys.platform == "darwin" and parent in _MACOS_SYSTEM_SYMLINKS:
             continue
-        if parent.is_symlink():
-            raise BuzzSecurityError(f"Refusing path under symlinked parent directory: {parent}")
+        if _is_reparse_link(parent):
+            raise BuzzSecurityError(f"Refusing path under symlink or junction parent directory: {parent}")
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -266,8 +279,18 @@ def resolve_credentials(
 
 
 def _is_disallowed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None and _is_disallowed_ip(addr.ipv4_mapped):
+            return True
+        if addr.sixtofour is not None and _is_disallowed_ip(addr.sixtofour):
+            return True
+        if addr.teredo is not None:
+            server_ip, client_ip = addr.teredo
+            if _is_disallowed_ip(server_ip) or _is_disallowed_ip(client_ip):
+                return True
     if (
-        addr.is_loopback
+        not addr.is_global
+        or addr.is_loopback
         or addr.is_private
         or addr.is_link_local
         or addr.is_multicast
@@ -277,8 +300,6 @@ def _is_disallowed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
         return True
     if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NETWORK:
         return True
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        return _is_disallowed_ip(addr.ipv4_mapped)
     return False
 
 
@@ -459,7 +480,7 @@ def _http_get(
             if len(raw) > MAX_HTTP_RESPONSE_BYTES:
                 raise BuzzSecurityError(f"Response from {url} exceeded {MAX_HTTP_RESPONSE_BYTES} bytes.")
             elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
-            text = raw.decode("utf-8", errors="replace")
+            text = scrub_secrets(raw.decode("utf-8", errors="replace"))
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             return {
                 "ok": 200 <= resp.status < 300,
@@ -834,7 +855,7 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
         }
 
     bin_path = Path(resolved["path"])
-    bin_sha256 = hashlib.sha256(bin_path.read_bytes()).hexdigest()
+    bin_sha256 = sha256_file_bounded(bin_path)
     probe_budget = 10.0
     probe_start = time.monotonic()
     help_res = run_buzz_cli(["--help"], buzz_bin=resolved["path"], timeout=probe_budget)

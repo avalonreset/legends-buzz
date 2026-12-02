@@ -66,7 +66,7 @@ buzz projects create --slug cto-legends --name "CTO Legends Suite" --format json
 
 # Attach repositories and draft a project channel
 buzz projects add-repo --slug cto-legends --repo <repo-coord> --format json
-buzz projects add-channel --slug cto-legends --name "cto-legends-dev" --format json
+buzz projects add-channel --home-channel <home-channel-uuid> --name "cto-legends-dev" --format json
 
 # Pin the project in the user's sidebar
 buzz sidebar projects add cto-legends --format json

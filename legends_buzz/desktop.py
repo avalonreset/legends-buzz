@@ -11,28 +11,62 @@ from typing import Any
 
 IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
 IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
+MAX_BINARY_HASH_BYTES = 256 * 1024 * 1024
 _ASSET_PATTERN = re.compile(rb"assets/[A-Za-z0-9._-]{4,120}\.(?:js|css|woff2?|svg|png|webp|wasm)")
 _MACOS_SYSTEM_SYMLINKS = frozenset({Path("/var"), Path("/tmp"), Path("/etc")})
 
 
+def _is_reparse_link(p: Path) -> bool:
+    """Return True if path is a symlink or a Windows NTFS directory junction."""
+    return p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)())
+
+
 def _check_no_symlink_chain(path: Path) -> None:
-    """Reject symlinked target paths or symlinked non-system parent directories before .resolve()."""
+    """Reject symlinked/junction target paths or parent directories before .resolve() or stat()."""
     from .api import BuzzSecurityError
 
     target = Path(path).expanduser()
-    if target.is_symlink():
-        raise BuzzSecurityError(f"Refusing symlinked path: {target}")
+    if _is_reparse_link(target):
+        raise BuzzSecurityError(f"Refusing symlink or junction path: {target}")
     for parent in target.absolute().parents:
         if sys.platform == "darwin" and parent in _MACOS_SYSTEM_SYMLINKS:
             continue
-        if parent.is_symlink():
-            raise BuzzSecurityError(f"Refusing path under symlinked parent directory: {parent}")
+        if _is_reparse_link(parent):
+            raise BuzzSecurityError(f"Refusing path under symlink or junction parent directory: {parent}")
+
+
+def sha256_file_bounded(path: Path, max_bytes: int = MAX_BINARY_HASH_BYTES) -> str:
+    """Compute file SHA-256 in bounded chunks while rejecting symlinks, junctions, and oversized binaries."""
+    from .api import BuzzSecurityError
+
+    target = Path(path)
+    _check_no_symlink_chain(target)
+    size_bytes = target.stat().st_size
+    if size_bytes > max_bytes:
+        raise BuzzSecurityError(
+            f"Binary {target.name} exceeds hash ceiling ({size_bytes} > {max_bytes} bytes)."
+        )
+    hasher = hashlib.sha256()
+    total_read = 0
+    chunk_size = 4 * 1024 * 1024
+    with target.open("rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > max_bytes:
+                raise BuzzSecurityError(
+                    f"Binary {target.name} exceeds hash ceiling ({total_read} > {max_bytes} bytes)."
+                )
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def inspect_pe_file(path: Path) -> dict[str, Any]:
     """Inspect a Windows Portable Executable (PE) header to classify GUI vs CUI (console) binaries."""
     target = Path(path)
-    if not target.exists() or target.is_symlink() or not target.is_file():
+    if _is_reparse_link(target) or not target.exists() or not target.is_file():
         return {
             "exists": False,
             "is_pe": False,
@@ -98,10 +132,12 @@ def inspect_pe_file(path: Path) -> dict[str, Any]:
     }
 
 
-def scan_embedded_frontend_assets(path: Path, max_bytes: int = 256 * 1024 * 1024) -> dict[str, Any]:
+def scan_embedded_frontend_assets(path: Path, max_bytes: int = MAX_BINARY_HASH_BYTES) -> dict[str, Any]:
     """Scan a compiled Buzz Desktop binary for embedded index.html and hashed assets/... bundles."""
+    from .api import BuzzSecurityError
+
     target = Path(path)
-    if not target.exists() or target.is_symlink() or not target.is_file():
+    if _is_reparse_link(target) or not target.exists() or not target.is_file():
         return {
             "exists": False,
             "has_index_html": False,
@@ -112,12 +148,13 @@ def scan_embedded_frontend_assets(path: Path, max_bytes: int = 256 * 1024 * 1024
         }
     size_bytes = target.stat().st_size
     if size_bytes > max_bytes:
-        raise ValueError(f"Binary {target.name} exceeds scan ceiling ({size_bytes} > {max_bytes} bytes).")
+        raise BuzzSecurityError(f"Binary {target.name} exceeds scan ceiling ({size_bytes} > {max_bytes} bytes).")
 
     hasher = hashlib.sha256()
     has_index_html = False
     discovered_assets: set[str] = set()
     overlap = b""
+    total_read = 0
     chunk_size = 4 * 1024 * 1024
 
     with target.open("rb") as handle:
@@ -125,6 +162,11 @@ def scan_embedded_frontend_assets(path: Path, max_bytes: int = 256 * 1024 * 1024
             chunk = handle.read(chunk_size)
             if not chunk:
                 break
+            total_read += len(chunk)
+            if total_read > max_bytes:
+                raise BuzzSecurityError(
+                    f"Binary {target.name} exceeds scan ceiling ({total_read} > {max_bytes} bytes)."
+                )
             hasher.update(chunk)
             window = overlap + chunk
             if not has_index_html and b"index.html" in window:
@@ -166,8 +208,12 @@ def audit_desktop_install(
     binaries: dict[str, Any] = {}
 
     root_buzz_path = root / "buzz.exe"
-    if not root_buzz_path.exists() and (root / "Buzz.exe").exists():
-        root_buzz_path = root / "Buzz.exe"
+    _check_no_symlink_chain(root_buzz_path)
+    if not root_buzz_path.exists():
+        alt_root_buzz = root / "Buzz.exe"
+        _check_no_symlink_chain(alt_root_buzz)
+        if alt_root_buzz.exists():
+            root_buzz_path = alt_root_buzz
 
     candidates = [
         ("desktop_0x", root / "buzz-desktop.exe"),
@@ -176,6 +222,8 @@ def audit_desktop_install(
         ("bin_buzz_agent_command", root / "bin" / "buzz-agent-command.exe"),
         ("bin_goose_acp", root / "bin" / "goose-acp.exe"),
         ("buzz_acp_root", root / "buzz-acp.exe"),
+        ("buzz_dev_mcp", root / "buzz-dev-mcp.exe"),
+        ("buzz_agent", root / "buzz-agent.exe"),
     ]
     if cli_bin is not None:
         raw_cli = Path(cli_bin).expanduser()
@@ -183,7 +231,8 @@ def audit_desktop_install(
         candidates.append(("explicit_cli_bin", raw_cli.resolve()))
 
     for label, candidate in candidates:
-        if candidate.exists() and not candidate.is_symlink() and candidate.is_file():
+        _check_no_symlink_chain(candidate)
+        if not _is_reparse_link(candidate) and candidate.exists() and candidate.is_file():
             pe = inspect_pe_file(candidate)
             info: dict[str, Any] = {
                 "path": str(candidate),
@@ -194,7 +243,7 @@ def audit_desktop_install(
                 assets = scan_embedded_frontend_assets(candidate)
                 info["embedded_assets"] = assets
             else:
-                info["sha256"] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                info["sha256"] = sha256_file_bounded(candidate)
             binaries[label] = info
 
     ntfs_case_collision = False
@@ -252,7 +301,8 @@ def audit_desktop_install(
         )
 
     native_mcp_script = root / "scripts" / "native-mcp-client.mjs"
-    native_mcp_detected = native_mcp_script.is_file() and not native_mcp_script.is_symlink()
+    _check_no_symlink_chain(native_mcp_script)
+    native_mcp_detected = (not _is_reparse_link(native_mcp_script)) and native_mcp_script.is_file()
 
     if not binaries:
         layout = "empty"

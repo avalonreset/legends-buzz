@@ -70,8 +70,44 @@ _CONTROL_OR_SPACE_RE = re.compile(r"[\x00-\x20\x7f]")
 
 _MAX_BECH32_LEN = 2048
 _MAX_TLV_RELAYS = 32
+_MAX_EVENT_TAGS = 4096
+_MAX_SUBGROUP_EVENTS = 2000
+_MAX_ADDRESS_IDENTIFIER_LEN = 256
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 _NUMERIC_OR_HEX_LABEL_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)$")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DNS_TLD_RE = re.compile(r"^[a-z]{2,63}$")
+_DENIED_HOSTNAME_SUFFIXES = (
+    ".internal",
+    ".localhost",
+    ".local",
+    ".home.arpa",
+    ".corp",
+    ".lan",
+    ".invalid",
+)
+_DENIED_BARE_HOSTNAMES = frozenset({"localhost", "local", "internal", "invalid", "corp", "lan"})
+
+
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate_nip01_tags(tags: Any, *, context: str) -> list[list[str]]:
+    if not isinstance(tags, list):
+        raise _validation_error(f"{context} is missing a valid 'tags' array.")
+    if len(tags) > _MAX_EVENT_TAGS:
+        raise _validation_error(f"{context} exceeds maximum allowed tag count ({_MAX_EVENT_TAGS}).")
+    for idx, tag in enumerate(tags):
+        if not isinstance(tag, list) or not tag:
+            raise _validation_error(
+                f"{context} contains invalid tag at index {idx}: every NIP-01 tag must be a non-empty list of strings."
+            )
+        if not all(isinstance(elem, str) for elem in tag):
+            raise _validation_error(
+                f"{context} contains non-string element in tag at index {idx}: every NIP-01 tag element must be a string."
+            )
+    return tags
 
 
 def _validation_error(message: str) -> Exception:
@@ -151,36 +187,64 @@ def _bech32_encode_tlv(hrp: str, payload: bytes) -> str:
 
 
 def _validate_invite_code(code: str) -> str:
-    if not code or not _INVITE_CODE_RE.fullmatch(code) or ".." in code:
+    from .api import _NSEC_RE
+
+    if not isinstance(code, str) or not code or not _INVITE_CODE_RE.fullmatch(code) or ".." in code:
         raise _validation_error(
             "Invalid NIP-29 invite code: must be 1-256 safe URL/token characters with no whitespace or control characters."
+        )
+    if code.lower().startswith("nsec1") or _NSEC_RE.search(code):
+        raise _validation_error(
+            "Invalid NIP-29 invite code: Bech32 nsec1 secret keys are forbidden in invite codes."
         )
     return code
 
 
 def _validate_group_id(group_id: str, *, field_name: str = "group_id") -> str:
-    cleaned = str(group_id or "").strip()
-    if not cleaned or _CONTROL_OR_SPACE_RE.search(cleaned) or not _GROUP_ID_RE.fullmatch(cleaned):
+    if not isinstance(group_id, str):
+        raise _validation_error(f"Invalid NIP-29 {field_name}: must be a string.")
+    cleaned = group_id
+    if (
+        not cleaned
+        or _has_control_or_whitespace(cleaned)
+        or not _GROUP_ID_RE.fullmatch(cleaned)
+        or cleaned in (".", "..")
+        or ".." in cleaned
+        or cleaned.startswith("-")
+    ):
         raise _validation_error(
-            f"Invalid NIP-29 {field_name}: expected 1-256 safe identifier characters."
+            f"Invalid NIP-29 {field_name}: expected 1-256 safe identifier characters without traversal or leading '-'."
         )
     return cleaned
 
 
 def _validate_address_coord(coord: str) -> dict[str, Any]:
-    raw = str(coord or "").strip()
-    if _CONTROL_OR_SPACE_RE.search(raw):
+    if not isinstance(coord, str):
+        raise _validation_error("Invalid addressable 'a' tag coordinate: must be a string.")
+    if _has_control_or_whitespace(coord):
         raise _validation_error("Invalid addressable 'a' tag coordinate: contains whitespace or control characters.")
+    raw = coord
     match = _ADDRESS_COORD_RE.fullmatch(raw)
     if not match:
         raise _validation_error(
-            f"Invalid NIP-01 addressable 'a' tag coordinate (expected <kind>:<64-hex-pubkey>:<d-tag>): {raw!r}"
+            f"Invalid NIP-01 addressable 'a' tag coordinate (expected <kind>:<64-hex-pubkey>:<d-tag>): {raw[:120]!r}"
         )
-    kind_num = int(match.group(1))
-    if kind_num < 0 or kind_num > 65535:
-        raise _validation_error(f"Addressable 'a' tag kind out of range (0..65535): {kind_num}")
+    kind_str = match.group(1)
+    if len(kind_str) > 1 and kind_str.startswith("0"):
+        raise _validation_error(
+            f"Invalid NIP-01 addressable 'a' tag kind (leading zeros forbidden): {kind_str!r}"
+        )
+    kind_num = int(kind_str)
+    if kind_num < 30000 or kind_num >= 40000:
+        raise _validation_error(
+            f"Addressable 'a' tag kind out of NIP-01 addressable range (30000..39999): {kind_num}"
+        )
     pubkey_hex = match.group(2)
     identifier = match.group(3)
+    if len(identifier) > _MAX_ADDRESS_IDENTIFIER_LEN:
+        raise _validation_error(
+            f"Addressable 'a' tag identifier exceeds maximum length ({_MAX_ADDRESS_IDENTIFIER_LEN} chars)."
+        )
     return {
         "coordinate": f"{kind_num}:{pubkey_hex}:{identifier}",
         "kind": kind_num,
@@ -201,6 +265,10 @@ def _is_non_global_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
             return True
         if addr.sixtofour is not None and _is_non_global_ip(addr.sixtofour):
             return True
+        if addr.teredo is not None:
+            server_ip, client_ip = addr.teredo
+            if _is_non_global_ip(server_ip) or _is_non_global_ip(client_ip):
+                return True
     if (
         not addr.is_global
         or addr.is_private
@@ -218,12 +286,14 @@ def _is_non_global_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
 
 def _validate_public_hostname(hostname: str, *, field_name: str) -> None:
     raw_host = str(hostname or "")
-    host = raw_host.rstrip(".").lower()
+    if raw_host.endswith(".."):
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: invalid hostname.")
+    host = raw_host[:-1].lower() if raw_host.endswith(".") else raw_host.lower()
     if not host or "%" in host or "\\" in host or _has_control_or_whitespace(host):
         raise _validation_error(f"Invalid NIP-29 {field_name} URL: invalid hostname.")
-    if host in ("localhost", "local") or host.endswith(".localhost") or host.endswith(".local"):
+    if host in _DENIED_BARE_HOSTNAMES or any(host.endswith(suffix) for suffix in _DENIED_HOSTNAME_SUFFIXES):
         raise _validation_error(
-            f"Invalid NIP-29 {field_name} URL: local/loopback hostname '{host}' is not permitted."
+            f"Invalid NIP-29 {field_name} URL: local/internal hostname '{host}' is not permitted."
         )
     try:
         ip_obj = ipaddress.ip_address(host)
@@ -232,6 +302,18 @@ def _validate_public_hostname(hostname: str, *, field_name: str) -> None:
         if all(_NUMERIC_OR_HEX_LABEL_RE.fullmatch(label) for label in labels):
             raise _validation_error(
                 f"Invalid NIP-29 {field_name} URL: non-canonical numeric IP literal '{host}' is not permitted."
+            )
+        if "." not in host or len(host) > 253:
+            raise _validation_error(
+                f"Invalid NIP-29 {field_name} URL: hostname '{host}' must be a valid multi-label public FQDN."
+            )
+        if any(not _DNS_LABEL_RE.fullmatch(label) for label in labels):
+            raise _validation_error(
+                f"Invalid NIP-29 {field_name} URL: hostname '{host}' contains invalid RFC 1123 DNS labels."
+            )
+        if not _DNS_TLD_RE.fullmatch(labels[-1]):
+            raise _validation_error(
+                f"Invalid NIP-29 {field_name} URL: hostname '{host}' must end with an alphabetic TLD."
             )
         return
     if _is_non_global_ip(ip_obj):
@@ -253,9 +335,11 @@ def _validate_display_url(url: str, *, field_name: str) -> str:
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise _validation_error(f"Invalid NIP-29 {field_name} URL: must not embed credentials.")
     try:
-        _ = parsed.port
+        port = parsed.port
     except ValueError as exc:
         raise _validation_error(f"Invalid NIP-29 {field_name} URL: invalid port ({exc}).") from exc
+    if port == 0:
+        raise _validation_error(f"Invalid NIP-29 {field_name} URL: port 0 is not permitted.")
     _validate_public_hostname(parsed.hostname, field_name=field_name)
     return raw
 
@@ -275,9 +359,11 @@ def _validate_relay_hint_url(url: str, *, field_name: str) -> str:
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise _validation_error(f"Invalid NIP-29 {field_name}: must not embed credentials.")
     try:
-        _ = parsed.port
+        port = parsed.port
     except ValueError as exc:
         raise _validation_error(f"Invalid NIP-29 {field_name}: invalid port ({exc}).") from exc
+    if port == 0:
+        raise _validation_error(f"Invalid NIP-29 {field_name}: port 0 is not permitted.")
     _validate_public_hostname(parsed.hostname, field_name=field_name)
     return raw
 
@@ -290,20 +376,30 @@ def encode_naddr(
     invite_code: str | None = None,
 ) -> str:
     """Encode a NIP-19 naddr1... TLV entity and optionally append a NIP-29 ?invite=<code> suffix."""
-    d_bytes = str(identifier).encode("utf-8")
+    if not _is_strict_int(kind) or kind < 0 or kind > 0xFFFFFFFF:
+        raise _validation_error("kind must be an unsigned 32-bit integer.")
+    if not isinstance(identifier, str) or not identifier or _has_control_or_whitespace(identifier):
+        raise _validation_error("naddr identifier must be a non-empty string without whitespace or control characters.")
+    if kind == NIP29_KIND_GROUP_METADATA:
+        identifier = _validate_group_id(identifier, field_name="naddr identifier")
+    d_bytes = identifier.encode("utf-8")
     if len(d_bytes) > 255:
         raise _validation_error("naddr identifier exceeds 255 UTF-8 bytes.")
     pk = str(pubkey_hex or "").strip().lower()
     if not _HEX64_RE.fullmatch(pk):
         raise _validation_error("pubkey_hex must be 64 lowercase hexadecimal characters.")
-    if not isinstance(kind, int) or kind < 0 or kind > 0xFFFFFFFF:
-        raise _validation_error("kind must be an unsigned 32-bit integer.")
+    relay_list = list(relays) if relays is not None else []
+    if len(relay_list) > _MAX_TLV_RELAYS:
+        raise _validation_error(f"naddr relays exceeds maximum allowed count ({_MAX_TLV_RELAYS}).")
 
     tlv = bytearray()
     tlv.extend([0, len(d_bytes)])
     tlv.extend(d_bytes)
-    for relay in relays or []:
-        r_bytes = str(relay).strip().encode("utf-8")
+    for relay in relay_list:
+        if not isinstance(relay, str):
+            raise _validation_error("Each relay URL in naddr TLV must be a string.")
+        validated_relay = _validate_relay_hint_url(relay, field_name="naddr relay TLV")
+        r_bytes = validated_relay.encode("utf-8")
         if not r_bytes or len(r_bytes) > 255:
             raise _validation_error("Relay URL in naddr TLV must be 1-255 UTF-8 bytes.")
         tlv.extend([1, len(r_bytes)])
@@ -418,12 +514,11 @@ def parse_nip29_invite_uri(uri: str) -> dict[str, Any]:
 
     if identifier is None or author is None or kind is None:
         raise _validation_error("Incomplete NIP-19 naddr TLV: identifier (type 0), author (type 2), and kind (type 3) are required.")
-    if not identifier or _CONTROL_OR_SPACE_RE.search(identifier):
-        raise _validation_error("Invalid or empty group identifier in naddr TLV.")
     if kind != NIP29_KIND_GROUP_METADATA:
         raise _validation_error(
             f"Invalid NIP-29 invite naddr kind {kind}: expected kind {NIP29_KIND_GROUP_METADATA} (group metadata)."
         )
+    identifier = _validate_group_id(identifier, field_name="naddr identifier")
 
     join_tags: list[list[str]] = [["h", identifier]]
     if invite_code is not None:
@@ -466,13 +561,11 @@ def parse_pin_list_event(event: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(event, dict):
         raise _validation_error("NIP-29 pin-list event must be a JSON object.")
     kind = event.get("kind")
-    if kind not in (NIP29_KIND_UPDATE_PIN_LIST, NIP29_KIND_GROUP_PINNED_EVENTS):
+    if not _is_strict_int(kind) or kind not in (NIP29_KIND_UPDATE_PIN_LIST, NIP29_KIND_GROUP_PINNED_EVENTS):
         raise _validation_error(
             f"Expected NIP-29 pin-list event kind 9010 or 39005, got {kind!r}."
         )
-    tags = event.get("tags")
-    if not isinstance(tags, list):
-        raise _validation_error("NIP-29 pin-list event is missing a valid 'tags' array.")
+    tags = _validate_nip01_tags(event.get("tags"), context="NIP-29 pin-list event")
 
     group_tag_name = "h" if kind == NIP29_KIND_UPDATE_PIN_LIST else "d"
     group_ids: list[str] = []
@@ -481,18 +574,18 @@ def parse_pin_list_event(event: dict[str, Any]) -> dict[str, Any]:
     duplicate_refs: list[str] = []
 
     for tag in tags:
-        if not isinstance(tag, list) or not tag:
-            continue
-        t_name = str(tag[0])
-        if t_name == group_tag_name and len(tag) >= 2:
-            group_ids.append(_validate_group_id(str(tag[1]), field_name=f"{group_tag_name} tag"))
+        t_name = tag[0]
+        if t_name == group_tag_name:
+            if len(tag) < 2:
+                raise _validation_error(f"Malformed '{group_tag_name}' tag in NIP-29 pin list: missing group ID.")
+            group_ids.append(_validate_group_id(tag[1], field_name=f"{group_tag_name} tag"))
         elif t_name == "e":
             if len(tag) < 2:
                 raise _validation_error("Malformed 'e' tag in NIP-29 pin list: missing event ID.")
-            ev_id = str(tag[1]).strip().lower()
+            ev_id = tag[1].strip().lower()
             if not _HEX64_RE.fullmatch(ev_id):
-                raise _validation_error(f"Invalid 64-hex event ID in pin-list 'e' tag: {tag[1]!r}")
-            raw_relay = str(tag[2]) if len(tag) >= 3 and tag[2] is not None else ""
+                raise _validation_error(f"Invalid 64-hex event ID in pin-list 'e' tag: {tag[1][:80]!r}")
+            raw_relay = tag[2] if len(tag) >= 3 else ""
             relay_hint = (
                 _validate_relay_hint_url(raw_relay, field_name="pin-list 'e' tag relay hint")
                 if raw_relay != ""
@@ -513,8 +606,8 @@ def parse_pin_list_event(event: dict[str, Any]) -> dict[str, Any]:
         elif t_name == "a":
             if len(tag) < 2:
                 raise _validation_error("Malformed 'a' tag in NIP-29 pin list: missing addressable coordinate.")
-            parsed_coord = _validate_address_coord(str(tag[1]))
-            raw_relay = str(tag[2]) if len(tag) >= 3 and tag[2] is not None else ""
+            parsed_coord = _validate_address_coord(tag[1])
+            raw_relay = tag[2] if len(tag) >= 3 else ""
             relay_hint = (
                 _validate_relay_hint_url(raw_relay, field_name="pin-list 'a' tag relay hint")
                 if raw_relay != ""
@@ -617,13 +710,11 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(event, dict):
         raise _validation_error("NIP-29 group metadata event must be a JSON object.")
     kind = event.get("kind")
-    if kind not in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):
+    if not _is_strict_int(kind) or kind not in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):
         raise _validation_error(
             f"Expected NIP-29 group metadata kind 39000 or edit-metadata kind 9002, got {kind!r}."
         )
-    tags = event.get("tags")
-    if not isinstance(tags, list):
-        raise _validation_error("NIP-29 group metadata event is missing a valid 'tags' array.")
+    tags = _validate_nip01_tags(event.get("tags"), context="NIP-29 group metadata event")
 
     group_tag_name = "d" if kind == NIP29_KIND_GROUP_METADATA else "h"
     group_ids: list[str] = []
@@ -637,27 +728,27 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
     flags: set[str] = set()
 
     for tag in tags:
-        if not isinstance(tag, list) or not tag:
-            continue
-        t_name = str(tag[0])
-        if t_name == group_tag_name and len(tag) >= 2:
-            group_ids.append(_validate_group_id(str(tag[1]), field_name=f"{group_tag_name} tag"))
+        t_name = tag[0]
+        if t_name == group_tag_name:
+            if len(tag) < 2:
+                raise _validation_error(f"Malformed '{group_tag_name}' tag in NIP-29 metadata: missing group ID.")
+            group_ids.append(_validate_group_id(tag[1], field_name=f"{group_tag_name} tag"))
         elif t_name == "name" and len(tag) >= 2:
-            name = str(tag[1])
+            name = tag[1]
         elif t_name == "about" and len(tag) >= 2:
-            about = str(tag[1])
-        elif t_name == "picture" and len(tag) >= 2 and tag[1] is not None and str(tag[1]) != "":
-            picture = _validate_display_url(str(tag[1]), field_name="picture")
-        elif t_name == "banner" and len(tag) >= 2 and tag[1] is not None and str(tag[1]) != "":
-            banner = _validate_display_url(str(tag[1]), field_name="banner")
+            about = tag[1]
+        elif t_name == "picture" and len(tag) >= 2 and tag[1] != "":
+            picture = _validate_display_url(tag[1], field_name="picture")
+        elif t_name == "banner" and len(tag) >= 2 and tag[1] != "":
+            banner = _validate_display_url(tag[1], field_name="banner")
         elif t_name == "parent":
-            if len(tag) < 2 or not str(tag[1]).strip():
+            if len(tag) < 2 or not tag[1].strip():
                 raise _validation_error("Malformed NIP-29 'parent' tag: missing parent group ID.")
-            parents.append(_validate_group_id(str(tag[1]), field_name="parent tag"))
+            parents.append(_validate_group_id(tag[1], field_name="parent tag"))
         elif t_name == "child":
-            if len(tag) < 2 or not str(tag[1]).strip():
+            if len(tag) < 2 or not tag[1].strip():
                 raise _validation_error("Malformed NIP-29 'child' tag: missing child group ID.")
-            child_id = _validate_group_id(str(tag[1]), field_name="child tag")
+            child_id = _validate_group_id(tag[1], field_name="child tag")
             if child_id in seen_children:
                 raise _validation_error(f"Duplicate NIP-29 'child' tag for subgroup '{child_id}'.")
             seen_children.add(child_id)
@@ -720,6 +811,12 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
 
 def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]:
     """Assemble and diagnose a single-relay NIP-29 subgroup forest from kind:39000 metadata events."""
+    if not isinstance(metadata_events, list) or not metadata_events:
+        raise _validation_error("build_subgroup_tree requires a non-empty array of kind:39000 metadata events.")
+    if len(metadata_events) > _MAX_SUBGROUP_EVENTS:
+        raise _validation_error(
+            f"build_subgroup_tree exceeds maximum allowed metadata event count ({_MAX_SUBGROUP_EVENTS})."
+        )
     nodes: dict[str, dict[str, Any]] = {}
     for ev in metadata_events:
         parsed = parse_group_metadata_event(ev)
@@ -730,6 +827,7 @@ def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]
             raise _validation_error(f"Duplicate kind:39000 metadata event for group '{gid}'.")
         nodes[gid] = parsed
 
+    children_sets: dict[str, set[str]] = {gid: set(node["children"]) for gid, node in nodes.items()}
     dangling_parents: list[dict[str, str]] = []
     asymmetries: list[dict[str, str]] = []
     cycles: list[list[str]] = []
@@ -739,7 +837,7 @@ def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]
         if parent_id is not None:
             if parent_id not in nodes:
                 dangling_parents.append({"group_id": gid, "missing_parent": parent_id})
-            elif gid not in nodes[parent_id]["children"]:
+            elif gid not in children_sets[parent_id]:
                 asymmetries.append(
                     {
                         "type": "parent_missing_child_tag",
@@ -766,29 +864,40 @@ def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]
                     }
                 )
 
-    # Cycle detection across parent pointers
+    # O(N) 3-color cycle detection across parent pointers (0=unvisited, 1=visiting, 2=done)
+    state: dict[str, int] = {gid: 0 for gid in nodes}
     reported_cycle_sets: set[frozenset[str]] = set()
     for start_id in sorted(nodes.keys()):
-        visited: dict[str, int] = {}
+        if state[start_id] != 0:
+            continue
+        index_in_path: dict[str, int] = {}
         path: list[str] = []
         curr: str | None = start_id
         while curr is not None and curr in nodes:
-            if curr in visited:
-                cycle = path[visited[curr] :] + [curr]
+            curr_state = state[curr]
+            if curr_state == 2:
+                break
+            if curr_state == 1:
+                cycle = path[index_in_path[curr] :] + [curr]
                 key = frozenset(cycle)
                 if key not in reported_cycle_sets:
                     reported_cycle_sets.add(key)
                     cycles.append(cycle)
                 break
-            visited[curr] = len(path)
+            state[curr] = 1
+            index_in_path[curr] = len(path)
             path.append(curr)
             curr = nodes[curr]["parent"]
+        for visited_gid in path:
+            state[visited_gid] = 2
 
     children_map: dict[str, list[str]] = {gid: list(node["children"]) for gid, node in nodes.items()}
+    children_map_sets: dict[str, set[str]] = {gid: set(node["children"]) for gid, node in nodes.items()}
     for gid, node in nodes.items():
         parent_id = node["parent"]
-        if parent_id in children_map and gid not in children_map[parent_id]:
+        if parent_id in children_map and gid not in children_map_sets[parent_id]:
             children_map[parent_id].append(gid)
+            children_map_sets[parent_id].add(gid)
 
     roots = [gid for gid, node in nodes.items() if node["parent"] is None]
     ok = len(cycles) == 0 and len(dangling_parents) == 0 and len(asymmetries) == 0
@@ -828,6 +937,10 @@ def inspect_nip29_payload(payload: Any) -> dict[str, Any]:
         return build_subgroup_tree(payload)
     if isinstance(payload, dict):
         kind = payload.get("kind")
+        if not _is_strict_int(kind):
+            raise _validation_error(
+                f"Unsupported NIP-29 event kind {kind!r}; expected integer 9002, 9010, 39000, or 39005."
+            )
         if kind in (NIP29_KIND_UPDATE_PIN_LIST, NIP29_KIND_GROUP_PINNED_EVENTS):
             return parse_pin_list_event(payload)
         if kind in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):

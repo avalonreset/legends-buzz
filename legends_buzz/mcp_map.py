@@ -281,9 +281,9 @@ MCP_DOMAINS: list[dict[str, Any]] = [
             {
                 "name": "create",
                 "mcp_tool": "buzz_channels_create",
-                "syntax": "buzz --format json channels create --name <name> [--visibility open|private] [--template <name>] [--templates-file <path>]",
+                "syntax": "buzz --format json channels create --name <name> [--type <stream|forum>] [--visibility open|private] [--template <name>] [--templates-file <path>]",
                 "mutates": True,
-                "notes": "Creates a new NIP-29 channel, optionally applying a Desktop channel template.",
+                "notes": "Creates a new NIP-29 channel (--type <stream|forum> is required unless --template supplies one), optionally applying a Desktop channel template.",
             },
             {
                 "name": "update",
@@ -925,7 +925,7 @@ MCP_DOMAINS: list[dict[str, Any]] = [
             {
                 "name": "add-channel",
                 "mcp_tool": "buzz_projects_add_channel",
-                "syntax": "buzz --format json projects add-channel --slug <slug> --name <channel-name> [--template <name>]",
+                "syntax": "buzz --format json projects add-channel --home-channel <home-channel-uuid> --name <channel-name> [--template <name>]",
                 "mutates": True,
                 "notes": "Drafts a project-linked channel for owner review in Buzz Desktop, optionally using a Desktop channel template.",
             },
@@ -1311,7 +1311,7 @@ MCP_DOMAINS: list[dict[str, Any]] = [
             {
                 "name": "apply-project-channel",
                 "mcp_tool": "buzz_channel_templates_project_channel",
-                "syntax": "buzz --format json projects add-channel --slug <slug> --name <channel-name> --template <template-name>",
+                "syntax": "buzz --format json projects add-channel --home-channel <home-channel-uuid> --name <channel-name> --template <template-name>",
                 "mutates": True,
                 "notes": "Applies a named Desktop channel template when drafting a new NIP-MP project-linked channel.",
             },

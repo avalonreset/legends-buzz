@@ -119,7 +119,7 @@ def render_slot_2() -> None:
             [
                 "Validates Bech32 nsec1/npub1 &amp; hex64",
                 "keys, scrubs secrets, and routes all",
-                "26 Buzz domains via --format agent.",
+                "28 Buzz domains via --format agent.",
             ],
         ),
         (
@@ -260,7 +260,7 @@ def render_slot_4() -> None:
         + f'  <rect x="1" y="1" width="4" height="{h - 2}" rx="2" fill="#ff0000"/>\n'
     )
     head4 = "How zero-daemon Nostr routing and hash-locked relay gates work"
-    sub4 = "// 26-domain cli router + 6-surface relay engine"
+    sub4 = "// 28-domain cli router + 6-surface relay engine"
     assert x0 + width(head4, hd) + 12 <= x1 - width(sub4, lb), "Slot 4 header collides"
     body += t.run(x0, 26, hd, head4, "#ffffff", "700")
     body += t.run(x1, 26, lb, sub4, "#a1a1aa", "400", "end")
@@ -284,7 +284,7 @@ def render_slot_4() -> None:
     body += t.run(ltx + width(ltitle.replace("&amp;", "&"), ti) + 8, 73, lb, lsub, "#ff0000", "600")
     llines = (
         ("Validates Bech32 nsec1/npub1 &amp; PE CUI,", "#d4d4d8"),
-        ("routes 26 Buzz domains via --format agent,", "#a1a1aa"),
+        ("routes 28 Buzz domains via --format agent,", "#a1a1aa"),
         ("and probes 6 SSRF-guarded relay surfaces.", "#a1a1aa"),
     )
     for j, (lln, lcol) in enumerate(llines):
@@ -322,7 +322,7 @@ def render_slot_4() -> None:
     chip_top = 170
     base = chip_top + 13.5
     surfaces = (
-        ("01", "26-Domain CLI"),
+        ("01", "28-Domain CLI"),
         ("02", "6-Surface Probe"),
         ("03", "NIP-FI &amp; Owner"),
         ("04", "Thread Context"),
@@ -349,7 +349,7 @@ def render_slot_5() -> None:
     t = Typesetter()
     ti, lb = u("title", K_WIDE), u("label", K_WIDE)
     rows = [
-        ("Agent routing &amp; keys", "30-tool MCP bloat &amp; nsec1 keys in CLI flags", "26-domain --format agent CLI &amp; env key scrub"),
+        ("Agent routing &amp; keys", "30-tool MCP bloat &amp; nsec1 keys in CLI flags", "28-domain --format agent CLI &amp; env key scrub"),
         ("Relay &amp; NIP-FI 403s", "Root HTTP 200 check misses NIP-FI 403 gaps", "6-surface SSRF probe + NIP-OA/NIP-FI audit"),
         ("Threads &amp; media files", "Leaks shared-channel noise &amp; raw media files", "Connected kind:9 threads + 5-gate media check"),
         ("Canary &amp; desktop PE", "Unconfirmed posts &amp; Windows Buzz.exe hangs", "SHA-256 canary plan lock + Windows PE CUI guard"),

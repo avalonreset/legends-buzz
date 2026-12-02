@@ -37,6 +37,9 @@ from .mcp_map import (
 from .resources import resource_info
 
 
+MAX_NIP29_INPUT_BYTES = 1 * 1024 * 1024
+
+
 def _safe_write_file(target: Path, content: str, *, overwrite: bool = False) -> None:
     check_no_symlink_chain(target)
     if target.exists() and not overwrite:
@@ -51,7 +54,7 @@ def _emit_json(
     *,
     overwrite: bool = False,
 ) -> None:
-    rendered = json.dumps(payload, indent=2, sort_keys=False) + "\n"
+    rendered = scrub_secrets(json.dumps(payload, indent=2, sort_keys=False) + "\n")
     if output_path is not None:
         _safe_write_file(output_path, rendered, overwrite=overwrite)
     sys.stdout.write(rendered)
@@ -71,7 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     doc_p = sub.add_parser("doctor", help="Run offline or live readiness diagnostics for legends-buzz.")
-    doc_p.add_argument("--live", action="store_true", help="Include live relay readiness and membership checks.")
+    doc_mode = doc_p.add_mutually_exclusive_group()
+    doc_mode.add_argument("--offline", action="store_true", help="Run offline readiness diagnostics only (default).")
+    doc_mode.add_argument("--live", action="store_true", help="Include live relay readiness and membership checks.")
     doc_p.add_argument("--relay", default=None, help="Target Buzz relay URL (https://...).")
     doc_p.add_argument("--env-file", type=Path, default=None, help="Optional .env file containing BUZZ_PRIVATE_KEY.")
     doc_p.add_argument("--buzz-bin", default=None, help="Explicit path to console buzz CLI binary.")
@@ -271,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
             output_fmt = "json" if args.json or args.format is None else args.format
             payload = query_mcp_map(domain=args.domain, intent=args.intent)
             if output_fmt == "markdown":
-                md = render_mcp_map_markdown(payload)
+                md = scrub_secrets(render_mcp_map_markdown(payload))
                 if args.output is not None:
                     _safe_write_file(args.output, md, overwrite=args.overwrite)
                 sys.stdout.write(md)
@@ -293,16 +298,48 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if args.event_file is not None:
                 check_no_symlink_chain(args.event_file)
-                if not args.event_file.is_file():
-                    raise BuzzValidationError(f"Event JSON file not found: {args.event_file}")
-                raw_json = args.event_file.read_text(encoding="utf-8")
+                try:
+                    if not args.event_file.is_file():
+                        raise BuzzValidationError(f"Event JSON file not found: {args.event_file}")
+                    file_size = args.event_file.stat().st_size
+                    if file_size > MAX_NIP29_INPUT_BYTES:
+                        raise BuzzValidationError(
+                            f"Event JSON file exceeds maximum allowed size ({MAX_NIP29_INPUT_BYTES} bytes)."
+                        )
+                    with args.event_file.open("rb") as handle:
+                        raw_bytes = handle.read(MAX_NIP29_INPUT_BYTES + 1)
+                except OSError as exc:
+                    raise BuzzValidationError(
+                        f"Failed to read event JSON file: {scrub_secrets(str(exc))[:200]}"
+                    ) from exc
+                if len(raw_bytes) > MAX_NIP29_INPUT_BYTES:
+                    raise BuzzValidationError(
+                        f"Event JSON file exceeds maximum allowed size ({MAX_NIP29_INPUT_BYTES} bytes)."
+                    )
+                try:
+                    raw_json = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise BuzzValidationError(
+                        f"Event JSON file is not valid UTF-8: {scrub_secrets(str(exc))[:200]}"
+                    ) from exc
             else:
                 raw_json = str(args.event_json)
+                if len(raw_json.encode("utf-8")) > MAX_NIP29_INPUT_BYTES:
+                    raise BuzzValidationError(
+                        f"Inline --event-json exceeds maximum allowed size ({MAX_NIP29_INPUT_BYTES} bytes)."
+                    )
             try:
                 parsed_payload = json.loads(raw_json)
-            except json.JSONDecodeError as exc:
-                raise BuzzValidationError(f"Invalid JSON passed to nip29-inspect: {exc}") from exc
-            res = inspect_nip29_payload(parsed_payload)
+            except (json.JSONDecodeError, RecursionError) as exc:
+                raise BuzzValidationError(
+                    f"Invalid JSON passed to nip29-inspect: {scrub_secrets(str(exc))[:200]}"
+                ) from exc
+            try:
+                res = inspect_nip29_payload(parsed_payload)
+            except RecursionError as exc:
+                raise BuzzValidationError(
+                    f"NIP-29 payload exceeded maximum nesting depth: {scrub_secrets(str(exc))[:200]}"
+                ) from exc
             _emit_json(res)
             return 0 if res.get("ok", True) else 1
 
@@ -425,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
                     lines.append(
                         f"| {gate['gate']} | `{gate['name']}` | `{gate['command']}` | {gate['requirement']} |"
                     )
-                sys.stdout.write("\n".join(lines) + "\n")
+                sys.stdout.write(scrub_secrets("\n".join(lines) + "\n"))
             else:
                 _emit_json(plan)
             return 0
@@ -435,12 +472,13 @@ def main(argv: list[str] | None = None) -> int:
                 _emit_json({"schema": "legends-buzz.blueprints/v1", "blueprints": list_blueprints()})
                 return 0
             bp = get_blueprint(args.name)
+            bp_content = scrub_secrets(bp["content"])
             if args.output is not None:
-                _safe_write_file(args.output, bp["content"], overwrite=args.overwrite)
+                _safe_write_file(args.output, bp_content, overwrite=args.overwrite)
             if args.json:
                 _emit_json(bp)
             else:
-                sys.stdout.write(bp["content"])
+                sys.stdout.write(bp_content)
             return 0
 
     except (BuzzValidationError, BuzzSecurityError, KeyError) as exc:
