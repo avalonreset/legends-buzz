@@ -1,21 +1,22 @@
 {
   "schema": "legends.routes/v1",
   "module": "legends-buzz",
-  "version": "0.2.0",
-  "updated": "2026-12-02",
+  "version": "0.3.0",
+  "updated": "2026-12-19",
   "cost_tag": "$0",
   "cost_usd": 0,
   "upstream_targets": {
-    "block_buzz": "desktop-v0.5.30",
-    "block_buzz_app": "v1.0.11",
-    "nostr_nip29": "Jul-2026 (9010, 39005, subgroups parent/child, banner, hidden, naddr ?invite=)"
+    "block_buzz": "desktop-v0.5.30 (rev b396029f pinned by buzz-app v1.0.21)",
+    "block_buzz_app": "v1.0.21",
+    "nostr_nip29": "Jul-2026 (9010, 39005, subgroups parent/child, banner, hidden, naddr ?invite=) + NIP-MA (membership_authority, kind:39002/9023) + NIP-GG"
   },
   "mcp_catalog": {
-    "domain_count": 28,
-    "subcommand_count": 134,
+    "domain_count": 30,
+    "subcommand_count": 149,
     "official_mcp_surfaces": [
-      "buzz-dev-mcp (block/buzz crates/buzz-dev-mcp, rmcp 3.4.1)",
-      "buzz-native (block/buzz-app .mcp.json -> bin/node scripts/native-mcp-client.mjs)"
+      "buzz-mcp (block/buzz-app src/buzz-mcp/main.ts -> dist-buzz-mcp/buzz-mcp.mjs, @modelcontextprotocol/server 2.5.0)",
+      "buzz-native (block/buzz-app .mcp.json -> bin/node scripts/native-mcp-client.mjs, debug build only)",
+      "buzz-dev-mcp (removed from block/buzz before v1.0.17; replaced by buzz-mcp)"
     ],
     "ambient_mcp_required": false
   },
@@ -80,7 +81,7 @@
       "surfaces": [
         "offline_router"
       ],
-      "description": "Query the complete 28-domain / 134-subcommand Block Buzz MCP-to-CLI reference map (including raw and channel_templates) and official MCP surface comparison."
+      "description": "Query the complete 30-domain / 149-subcommand Block Buzz MCP-to-CLI reference map (including groups, gov, NIP-GG repos governance, raw, channel_templates, retired agents drafts) and official MCP surface comparison (buzz-mcp, buzz-native, removed buzz-dev-mcp)."
     },
     {
       "id": "nip29-inspect",
@@ -95,7 +96,7 @@
       "surfaces": [
         "nip29_validator"
       ],
-      "description": "Offline Jul-2026 NIP-29 parser and validator for kind:9010/39005 pin lists (e and a tags), kind:39000/9002 subgroup parent/child/banner/hidden metadata, subgroup cycle/asymmetry checks, and naddr1...?invite=<code> URIs."
+      "description": "Offline Jul-2026 NIP-29 and NIP-MA parser and validator for kind:9010/39005 pin lists (e and a tags), kind:39000/9002 subgroup parent/child/banner/hidden/membership_authority metadata, kind:39002 authority-signed rosters, subgroup cycle/asymmetry checks, and naddr1...?invite=<code> URIs."
     },
     {
       "id": "cli-inventory",
@@ -110,7 +111,7 @@
       "surfaces": [
         "local_buzz_cli"
       ],
-      "description": "Inspect the installed console buzz CLI binary (SHA-256, generation 0.5.x vs 1.0.0+, --format agent, NIP-FI, raw, and channel_templates support)."
+      "description": "Inspect the installed console buzz CLI binary (SHA-256, generation 0.5.x vs 1.0.0+, --format agent, NIP-FI, raw, groups, gov, and channel_templates support)."
     },
     {
       "id": "desktop-audit",
@@ -140,12 +141,13 @@
       "surfaces": [
         "GET /_readiness",
         "GET /health",
-        "GET / (Accept: application/nostr+json, NIP-11 + nip29.subgroups)",
+        "GET / (Accept: application/nostr+json, NIP-11 + nip29.subgroups + buzz-groups)",
         "CORS Origin: tauri://localhost",
         "GET /invite/*",
+        "GET /open/",
         "WS /pair (RFC 6455 101)"
       ],
-      "description": "Pinned-IP SSRF-guarded probe of all 6 Buzz relay production surfaces including NIP-11 nip29.subgroups and NIP-FI capability detection."
+      "description": "Pinned-IP SSRF-guarded probe of all 6 Buzz relay production surfaces plus /open/ edge, NIP-11 nip29.subgroups/buzz-groups, and NIP-FI capability detection."
     },
     {
       "id": "membership-check",
@@ -178,7 +180,7 @@
         "membership_check",
         "buzz channels members"
       ],
-      "description": "Audit active shared channels on a Buzz relay to verify owner/admin governance coverage and flag duplicate shared channel names."
+      "description": "Audit active shared channels on a Buzz relay to verify owner/admin governance coverage, report NIP-MA membership_authority channels, and flag duplicate shared channel names."
     },
     {
       "id": "channel-snapshot",

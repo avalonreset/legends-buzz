@@ -7,8 +7,9 @@ Supports:
 - Subgroups: `parent` and ordered `child` tags on kind:39000 group metadata and
   kind:9002 edit-metadata events, cycle and asymmetry diagnostics, and NIP-11
   `nip29.subgroups` capability parsing.
-- Group display/visibility metadata: `banner` URL validation and `hidden` tag
-  semantics on kind:39000 / kind:9002.
+- Group display/visibility metadata: `banner` URL validation, `hidden` tag
+  semantics, and `NIP-MA` `membership_authority` pubkey tagging on kind:39000 /
+  kind:9002 and kind:39002 member rosters (`kind:9023` membership decisions).
 - Invite code URI suffix parsing: `naddr1...?invite=<code>` with strict BIP-173
   Bech32 + NIP-19 TLV validation and extraction of `["code", "<code>"]` for
   kind:9021 join requests.
@@ -32,6 +33,7 @@ NIP29_KIND_CREATE_INVITE = 9009
 NIP29_KIND_UPDATE_PIN_LIST = 9010
 NIP29_KIND_JOIN_REQUEST = 9021
 NIP29_KIND_LEAVE_REQUEST = 9022
+NIP29_KIND_MEMBERSHIP_DECISION = 9023
 
 NIP29_KIND_GROUP_METADATA = 39000
 NIP29_KIND_GROUP_ADMINS = 39001
@@ -725,6 +727,7 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
     parents: list[str] = []
     children: list[str] = []
     seen_children: set[str] = set()
+    membership_authorities: list[str] = []
     flags: set[str] = set()
 
     for tag in tags:
@@ -753,6 +756,15 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
                 raise _validation_error(f"Duplicate NIP-29 'child' tag for subgroup '{child_id}'.")
             seen_children.add(child_id)
             children.append(child_id)
+        elif t_name == "membership_authority":
+            if len(tag) < 2 or not tag[1].strip():
+                raise _validation_error("Malformed NIP-MA 'membership_authority' tag: missing 64-hex pubkey.")
+            ma_pk = tag[1].strip().lower()
+            if not _HEX64_RE.fullmatch(ma_pk):
+                raise _validation_error(
+                    f"Invalid NIP-MA 'membership_authority' pubkey (expected 64-char hex): {tag[1][:80]!r}"
+                )
+            membership_authorities.append(ma_pk)
         elif t_name in ("private", "public", "closed", "open", "hidden", "restricted", "unrestricted"):
             flags.add(t_name)
 
@@ -761,6 +773,12 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
             f"NIP-29 kind:{kind} event must carry exactly one '{group_tag_name}' group identifier tag."
         )
     group_id = group_ids[0]
+
+    if len(membership_authorities) > 1:
+        raise _validation_error(
+            f"NIP-29 kind:{kind} event for '{group_id}' carries {len(membership_authorities)} 'membership_authority' tags; at most one is permitted."
+        )
+    membership_authority = membership_authorities[0] if membership_authorities else None
 
     if len(parents) > 1:
         raise _validation_error(
@@ -802,10 +820,105 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
         "restricted": "restricted" in flags,
         "parent": parent,
         "children": children,
+        "membership_authority": membership_authority,
+        "nip_ma_enabled": membership_authority is not None,
         "is_root": parent is None,
         "is_subgroup": parent is not None,
         "membership_inherited": False,
         "admin_roles_inherited": False,
+    }
+
+
+def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
+    """Parse and validate a NIP-29 / NIP-MA kind:39002 group members roster event.
+
+    Supports external NIP-MA `membership_authority` pubkeys: when `membership_authority` is declared,
+    verifies whether the event `pubkey` (signer) matches the declared authority rather than assuming
+    the relay itself signed `kind:39002`.
+    """
+    if not isinstance(event, dict):
+        raise _validation_error("NIP-29 group members event must be a JSON object.")
+    kind = event.get("kind")
+    if not _is_strict_int(kind) or kind != NIP29_KIND_GROUP_MEMBERS:
+        raise _validation_error(
+            f"Expected NIP-29 group members event kind 39002, got {kind!r}."
+        )
+    tags = _validate_nip01_tags(event.get("tags"), context="NIP-29 group members event")
+
+    raw_signer = event.get("pubkey")
+    signer_pubkey: str | None = None
+    if raw_signer is not None:
+        if not isinstance(raw_signer, str):
+            raise _validation_error("NIP-29 kind:39002 event 'pubkey' must be a 64-char hex string.")
+        cleaned_signer = raw_signer.strip().lower()
+        if cleaned_signer:
+            if not _HEX64_RE.fullmatch(cleaned_signer):
+                raise _validation_error(
+                    f"Invalid NIP-29 kind:39002 signer pubkey (expected 64-char hex): {raw_signer[:80]!r}"
+                )
+            signer_pubkey = cleaned_signer
+
+    group_ids: list[str] = []
+    membership_authorities: list[str] = []
+    members: list[dict[str, Any]] = []
+    seen_pubkeys: set[str] = set()
+    duplicate_pubkeys: list[str] = []
+
+    for tag in tags:
+        t_name = tag[0]
+        if t_name == "d":
+            if len(tag) < 2:
+                raise _validation_error("Malformed 'd' tag in NIP-29 kind:39002: missing group ID.")
+            group_ids.append(_validate_group_id(tag[1], field_name="d tag"))
+        elif t_name == "p":
+            if len(tag) < 2:
+                raise _validation_error("Malformed 'p' tag in NIP-29 kind:39002: missing member pubkey.")
+            pk = tag[1].strip().lower()
+            if not _HEX64_RE.fullmatch(pk):
+                raise _validation_error(
+                    f"Invalid 64-hex member pubkey in kind:39002 'p' tag: {tag[1][:80]!r}"
+                )
+            if pk in seen_pubkeys:
+                duplicate_pubkeys.append(pk)
+            seen_pubkeys.add(pk)
+            roles = [r.strip() for r in tag[2:] if r.strip()]
+            members.append({"pubkey": pk, "roles": roles})
+        elif t_name == "membership_authority":
+            if len(tag) < 2 or not tag[1].strip():
+                raise _validation_error("Malformed NIP-MA 'membership_authority' tag: missing 64-hex pubkey.")
+            ma_pk = tag[1].strip().lower()
+            if not _HEX64_RE.fullmatch(ma_pk):
+                raise _validation_error(
+                    f"Invalid NIP-MA 'membership_authority' pubkey (expected 64-char hex): {tag[1][:80]!r}"
+                )
+            membership_authorities.append(ma_pk)
+
+    if len(group_ids) != 1:
+        raise _validation_error(
+            "NIP-29 kind:39002 event must carry exactly one 'd' group identifier tag."
+        )
+    group_id = group_ids[0]
+    if len(membership_authorities) > 1:
+        raise _validation_error(
+            f"NIP-29 kind:39002 event for '{group_id}' carries {len(membership_authorities)} 'membership_authority' tags; at most one is permitted."
+        )
+    membership_authority = membership_authorities[0] if membership_authorities else None
+    authority_signed = bool(membership_authority and signer_pubkey and signer_pubkey == membership_authority)
+    authority_mismatch = bool(membership_authority and signer_pubkey and signer_pubkey != membership_authority)
+
+    return {
+        "schema": "legends-buzz.nip29-group-members/v1",
+        "ok": not authority_mismatch,
+        "kind": NIP29_KIND_GROUP_MEMBERS,
+        "group_id": group_id,
+        "signer_pubkey": signer_pubkey,
+        "membership_authority": membership_authority,
+        "nip_ma_enabled": membership_authority is not None,
+        "authority_signed": authority_signed,
+        "authority_mismatch": authority_mismatch,
+        "member_count": len(members),
+        "duplicate_pubkeys": duplicate_pubkeys,
+        "members": members,
     }
 
 
@@ -917,35 +1030,57 @@ def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+def _advertises_buzz_groups(doc: dict[str, Any]) -> bool:
+    """Detect whether a NIP-11 relay document advertises the `buzz-groups` extension."""
+    for key in ("supported_nips", "extensions", "capabilities", "buzz_extensions"):
+        val = doc.get(key)
+        if isinstance(val, list) and any(str(item).strip().lower() == "buzz-groups" for item in val):
+            return True
+    for container_key in ("buzz", "nip29"):
+        container = doc.get(container_key)
+        if isinstance(container, dict):
+            if container.get("buzz-groups") is True or container.get("groups") is True:
+                return True
+            for sub_key in ("extensions", "capabilities"):
+                exts = container.get(sub_key)
+                if isinstance(exts, list) and any(str(item).strip().lower() == "buzz-groups" for item in exts):
+                    return True
+    return False
+
+
 def parse_nip11_nip29(nip11_doc: dict[str, Any] | None) -> dict[str, Any]:
-    """Parse NIP-29 capability advertisements (including `nip29.subgroups`) from a NIP-11 relay document."""
+    """Parse NIP-29 and Buzz capability advertisements (including `nip29.subgroups` and `buzz-groups`) from a NIP-11 document."""
     doc = nip11_doc if isinstance(nip11_doc, dict) else {}
     supported_nips = doc.get("supported_nips") if isinstance(doc.get("supported_nips"), list) else []
     nip29_obj = doc.get("nip29") if isinstance(doc.get("nip29"), dict) else None
     subgroups_advertised = bool(nip29_obj is not None and nip29_obj.get("subgroups") is True)
+    buzz_groups_advertised = _advertises_buzz_groups(doc)
     supported = bool(29 in supported_nips or nip29_obj is not None)
     return {
         "supported": supported,
         "subgroups": subgroups_advertised,
+        "buzz_groups": buzz_groups_advertised,
         "raw": nip29_obj,
     }
 
 
 def inspect_nip29_payload(payload: Any) -> dict[str, Any]:
-    """Dispatch a NIP-29 event object or list of kind:39000 events to the matching parser/validator."""
+    """Dispatch a NIP-29 / NIP-MA event object or list of kind:39000 events to the matching parser/validator."""
     if isinstance(payload, list):
         return build_subgroup_tree(payload)
     if isinstance(payload, dict):
         kind = payload.get("kind")
         if not _is_strict_int(kind):
             raise _validation_error(
-                f"Unsupported NIP-29 event kind {kind!r}; expected integer 9002, 9010, 39000, or 39005."
+                f"Unsupported NIP-29 event kind {kind!r}; expected integer 9002, 9010, 39000, 39002, or 39005."
             )
         if kind in (NIP29_KIND_UPDATE_PIN_LIST, NIP29_KIND_GROUP_PINNED_EVENTS):
             return parse_pin_list_event(payload)
         if kind in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):
             return parse_group_metadata_event(payload)
+        if kind == NIP29_KIND_GROUP_MEMBERS:
+            return parse_group_members_event(payload)
         raise _validation_error(
-            f"Unsupported NIP-29 event kind {kind!r}; expected 9002, 9010, 39000, or 39005."
+            f"Unsupported NIP-29 event kind {kind!r}; expected 9002, 9010, 39000, 39002, or 39005."
         )
     raise _validation_error("NIP-29 payload must be a JSON event object or an array of kind:39000 metadata events.")

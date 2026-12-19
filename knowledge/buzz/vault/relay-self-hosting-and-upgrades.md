@@ -4,7 +4,7 @@
 
 A complete self-hosted Block Buzz community stack requires six services behind a TLS-terminating reverse proxy (Traefik v3 or Caddy 2) so Desktop, CLI, and iOS/Android mobile clients all function without edge failures:
 
-1. **`buzz-relay` (`ghcr.io/block/buzz@sha256:...`)**: Rust Axum + Tokio HTTP/WebSocket relay serving Nostr WebSocket connections (`/`), NIP-11 relay metadata (`Accept: application/nostr+json`), REST endpoints, `/health`, and `/_readiness` on port `3000`. Must set `BUZZ_CORS_ORIGINS=https://<domain>,tauri://localhost,http://tauri.localhost,https://tauri.localhost` so Tauri Desktop WebViews are never blocked by CORS.
+1. **`buzz-relay` (`ghcr.io/block/buzz@sha256:...`)**: Rust Axum + Tokio HTTP/WebSocket relay serving Nostr WebSocket connections (`/`), NIP-11 relay metadata (`Accept: application/nostr+json`), REST endpoints (including `/buzz/v1` read state and the HTTPS `/open/` front for `buzz://` deep-links added in `v1.0.17+` / `v1.0.21`), `/health`, and `/_readiness` on port `3000`. Must set `BUZZ_CORS_ORIGINS=https://<domain>,tauri://localhost,http://tauri.localhost,https://tauri.localhost` so Tauri Desktop WebViews are never blocked by CORS, and keep edge WAF/CDN rules unchallenged on `/invite/*`, `/open/`, `/_readiness`, `/health`, `/pair`, and `/buzz/v1`.
 2. **`pairing-relay` (`/usr/local/bin/buzz-pair-relay`, port `5000`, routed at `/pair` priority `210`)**: Ephemeral `kind:24134` NIP-44 encrypted WebSocket pairing broker used when pairing an iOS/Android phone with Buzz Desktop via QR code. Without `/pair` routed to `buzz-pair-relay`, mobile QR pairing fails with `404`.
 3. **`invite-edge` (`nginx:1.27-alpine`, routed at `/invite/*` priority `200`)**: Hardened read-only static edge serving `/invite/<token>` onboarding deep-links with `Cache-Control: no-store` and strict `Content-Security-Policy` headers.
 4. **PostgreSQL 17 (`postgres:17-alpine`)**: Primary durable store for Nostr events, `NIP-29` channel rosters, `NIP-34` repositories, `NIP-AE` memory engrams, and the `_sqlx_migrations` ledger.
@@ -25,7 +25,7 @@ Never deploy `ghcr.io/block/buzz:latest` blindly in production:
 
 - Upstream CI publishes both tagged release images and commit/branch images to `ghcr.io/block/buzz`. At multiple points in upstream history, the floating `:latest` tag pointed to an older build than the latest `desktop-v0.5.x` or `main` digest.
 - Block Buzz uses **SQLx compile-time embedded migrations** (`_sqlx_migrations`). When `BUZZ_AUTO_MIGRATE=true` is set, the relay checks on startup that every row applied in the database's `_sqlx_migrations` table exists in the binary's compiled migration list.
-- If a newer relay container has already applied migrations `45..60` (such as federated identity `NIP-FI` tables, `NIP-MP` project tables, or moderation audit columns) and you pull an older `:latest` image that only knows up to migration `44`, `buzz-relay` immediately panics and crash-loops with `MigrateError::VersionMissing`.
+- If a newer relay container has already applied forward migrations (upstream `block/buzz` has reached **156 SQLx migrations** through `20261217200000_channel_import_jobs.sql`, including `community_grants`, `group_mentionable_handle`, `read_anchor`, and `nip_fi_virtual_allowlist`) and you pull an older `:latest` image compiled against an earlier migration ceiling, `buzz-relay` immediately panics and crash-loops with `MigrateError::VersionMissing`.
 
 ### Mandatory Digest-Pinning Rule
 
@@ -66,6 +66,6 @@ legends-buzz relay-upgrade-plan --relay https://buzz.example.com --target-digest
 
 ## 5. See Also
 
-- [Identity, Relay Membership & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
+- [Identity, Relay Membership, NIP-MA & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
 - [Troubleshooting & Anti-Patterns](troubleshooting.md)
 - [Relay Upgrade Receipt Template](templates/relay-upgrade-receipt.md)

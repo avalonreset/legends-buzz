@@ -719,17 +719,17 @@ class M3CliFlagsAndProtocolCorrectnessTests(unittest.TestCase):
 
 
 class LowFindingsAndDesktopCandidatesTests(unittest.TestCase):
-    def test_l1_no_stale_26_domain_copy_in_manifest_script_or_svgs(self) -> None:
+    def test_l1_no_stale_domain_copy_in_manifest_script_or_svgs(self) -> None:
         manifest = json.loads((REPO_ROOT / "assets" / "manifest.json").read_text(encoding="utf-8"))
-        self.assertIn("28-domain", manifest["subtitle"])
+        self.assertIn("30-domain", manifest["subtitle"])
+        self.assertNotIn("28-domain", manifest["subtitle"])
         self.assertNotIn("26-domain", manifest["subtitle"])
 
         script_txt = (REPO_ROOT / "scripts" / "render_cards.py").read_text(encoding="utf-8")
-        self.assertNotIn("26-domain", script_txt)
-        self.assertNotIn("26-Domain", script_txt)
-        self.assertNotIn("26 Buzz domains", script_txt)
-        self.assertIn("28 Buzz domains", script_txt)
-        self.assertIn("28-Domain CLI", script_txt)
+        for stale in ("26-domain", "26-Domain", "26 Buzz domains", "28-domain", "28-Domain", "28 Buzz domains"):
+            self.assertNotIn(stale, script_txt)
+        self.assertIn("30 Buzz domains", script_txt)
+        self.assertIn("30-Domain CLI", script_txt)
 
         for svg_path in (REPO_ROOT / "assets" / "cards" / "r1").glob("*.svg"):
             raw = svg_path.read_bytes()
@@ -737,6 +737,8 @@ class LowFindingsAndDesktopCandidatesTests(unittest.TestCase):
             txt = raw.decode("utf-8")
             self.assertNotIn("26-domain", txt)
             self.assertNotIn("26 Buzz domains", txt)
+            self.assertNotIn("28-domain", txt)
+            self.assertNotIn("28 Buzz domains", txt)
 
     def test_l2_oversized_binary_raises_buzz_security_error_and_chunked_hash_matches(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -5,25 +5,49 @@ from typing import Any
 
 OFFICIAL_MCP_SURFACES: list[dict[str, str]] = [
     {
-        "name": "buzz-dev-mcp",
-        "repo": "block/buzz",
-        "location": "crates/buzz-dev-mcp",
-        "transport": "Rust rmcp (3.4.1) MCP server",
-        "notes": "Upstream relay/dev MCP server exposing Buzz relay operations; requires a running MCP server process.",
+        "name": "buzz-mcp",
+        "repo": "block/buzz-app",
+        "location": "src/buzz-mcp/main.ts -> dist-buzz-mcp/buzz-mcp.mjs",
+        "transport": "Node stdio MCP server (@modelcontextprotocol/server 2.5.0, vite.buzz-mcp.config.ts)",
+        "status": "active",
+        "notes": (
+            "Active standalone stdio MCP server in block/buzz-app v1.0.17+ (uses BUZZ_RELAY_URL, "
+            "BUZZ_PRIVATE_KEY, BUZZ_AUTH_TAG, BUZZ_CHANNEL, BUZZ_MCP_ROOT); exposes TOOLS and "
+            "SOLO_WORKER_TOOLS including agent_create and agent_update (replacing retired CLI draft-create/draft-update)."
+        ),
     },
     {
         "name": "buzz-native",
         "repo": "block/buzz-app",
         "location": ".mcp.json -> bin/node scripts/native-mcp-client.mjs",
-        "transport": "Node stdio MCP bridge to Buzz Desktop 1.0",
-        "notes": "Official Buzz Desktop 1.0 native MCP client bridge defined in block/buzz-app .mcp.json.",
+        "transport": "Node stdio MCP bridge (@hypothesi/tauri-mcp-server 0.13.3 loopback WS relay)",
+        "status": "active_debug_only",
+        "notes": (
+            "Official Buzz Desktop 1.0 debug Tauri UI testing bridge defined in block/buzz-app .mcp.json; "
+            "requires a debug desktop build with an open main window."
+        ),
     },
     {
         "name": "buzz-cli (zero-daemon)",
         "repo": "block/buzz",
         "location": "crates/buzz-cli (bundled as bin/buzz in block/buzz-app)",
         "transport": "Direct subprocess CLI (--format agent|json|compact, exit codes 0..5)",
-        "notes": "Preferred zero-daemon route in legends-buzz: avoids ambient MCP token overhead and multi-relay key sprawl.",
+        "status": "active",
+        "notes": (
+            "Preferred zero-daemon route in legends-buzz: avoids ambient MCP token overhead and "
+            "multi-relay key sprawl. Pair with buzz-mcp only when calling agent_create/agent_update."
+        ),
+    },
+    {
+        "name": "buzz-dev-mcp",
+        "repo": "block/buzz",
+        "location": "crates/buzz-dev-mcp (removed before v1.0.17)",
+        "transport": "Removed Rust rmcp (3.4.1) MCP server",
+        "status": "removed",
+        "notes": (
+            "REMOVED upstream from block/buzz before v1.0.17 (along with buzz-acp and buzz-agent crates). "
+            "Replaced by standalone Node stdio buzz-mcp in block/buzz-app (src/buzz-mcp/main.ts -> dist-buzz-mcp/buzz-mcp.mjs)."
+        ),
     },
 ]
 
@@ -79,7 +103,10 @@ ENV_VARS: list[dict[str, str]] = [
     {
         "name": "BUZZ_OUTPUT_FORMAT",
         "introduced": "1.0.0",
-        "purpose": "Default --format value: json (default), compact (reduced fields), or agent (drops sig/auth, folds NIP-10 threads).",
+        "purpose": (
+            "Default --format value: json (default), compact (reduced fields), or agent (drops sig/auth, "
+            "folds NIP-10 threads). In Buzz 1.0.21+, unknown values warn and fall back to json instead of failing writes."
+        ),
     },
     {
         "name": "BUZZ_FEDERATED_IDENTITY_TOKEN",
@@ -95,6 +122,16 @@ ENV_VARS: list[dict[str, str]] = [
         "name": "BUZZ_CREDENTIAL_PROVIDER",
         "introduced": "1.0.0",
         "purpose": "Desktop credential transport selector (macOS/Linux in 1.0.0; Windows agents use BUZZ_PRIVATE_KEY).",
+    },
+    {
+        "name": "BUZZ_GIT_ORIGIN_CHANNEL_ID",
+        "introduced": "1.0.21",
+        "purpose": "Optional ACP Git provenance channel UUID recorded on Git operations initiated from a Buzz channel.",
+    },
+    {
+        "name": "BUZZ_GIT_ORIGIN_AGENT_NAME",
+        "introduced": "1.0.21",
+        "purpose": "Optional ACP Git provenance agent name recorded alongside BUZZ_GIT_ORIGIN_CHANNEL_ID.",
     },
 ]
 
@@ -131,22 +168,37 @@ MCP_DOMAINS: list[dict[str, Any]] = [
         "domain": "agents",
         "introduced": "0.5.x",
         "nips": ["NIP-IA", "NIP-OA"],
-        "summary": "Draft owner-reviewed agent creation/updates and manage NIP-IA identity archive state.",
-        "keywords": ["agent", "draft-create", "draft-update", "archive", "unarchive", "nip-ia", "bot"],
+        "summary": (
+            "Manage NIP-IA identity archive state. CLI draft-create and draft-update are retired upstream "
+            "(exit 1 / CliError::Usage); use buzz-mcp agent_create and agent_update instead."
+        ),
+        "keywords": ["agent", "draft-create", "draft-update", "agent_create", "agent_update", "archive", "unarchive", "nip-ia", "bot"],
         "subcommands": [
             {
                 "name": "draft-create",
-                "mcp_tool": "buzz_agents_draft_create",
-                "syntax": "buzz --format json agents draft-create --name <name> [--description <text>]",
-                "mutates": True,
-                "notes": "Opens a prefilled create-agent form in the owner's Buzz Desktop.",
+                "mcp_tool": "agent_create (buzz-mcp)",
+                "syntax": "RETIRED in CLI (exits 1): use buzz-mcp tool agent_create instead",
+                "mutates": False,
+                "deprecated": True,
+                "status": "retired",
+                "replacement": "buzz-mcp: agent_create",
+                "notes": (
+                    "RETIRED upstream (hidden, exits 1 / CliError::Usage in crates/buzz-cli/src/commands/agents.rs): "
+                    "Buzz Desktop no longer accepts agent drafts from the CLI. Use buzz-mcp agent_create instead."
+                ),
             },
             {
                 "name": "draft-update",
-                "mcp_tool": "buzz_agents_draft_update",
-                "syntax": "buzz --format json agents draft-update --agent <pubkey> [--name <name>]",
-                "mutates": True,
-                "notes": "Opens a prefilled edit-agent form in the owner's Buzz Desktop.",
+                "mcp_tool": "agent_update (buzz-mcp)",
+                "syntax": "RETIRED in CLI (exits 1): use buzz-mcp tool agent_update instead",
+                "mutates": False,
+                "deprecated": True,
+                "status": "retired",
+                "replacement": "buzz-mcp: agent_update",
+                "notes": (
+                    "RETIRED upstream (hidden, exits 1 / CliError::Usage in crates/buzz-cli/src/commands/agents.rs): "
+                    "Buzz Desktop no longer accepts agent drafts from the CLI. Use buzz-mcp agent_update instead."
+                ),
             },
             {
                 "name": "archive",
@@ -839,9 +891,25 @@ MCP_DOMAINS: list[dict[str, Any]] = [
     {
         "domain": "repos",
         "introduced": "0.5.x",
-        "nips": ["NIP-34"],
-        "summary": "Announce, discover, bind, protect branches/tags, and set default branches on NIP-34 Git repositories.",
-        "keywords": ["repo", "git", "nip-34", "bind", "protect", "default-branch", "30617"],
+        "nips": ["NIP-34", "NIP-GG"],
+        "summary": "Announce, discover, bind, protect branches/tags, set default branches, and manage NIP-GG Git governance rules, receipts, labels, and access grants on NIP-34 repositories.",
+        "keywords": [
+            "repo",
+            "git",
+            "nip-34",
+            "nip-gg",
+            "bind",
+            "protect",
+            "default-branch",
+            "effective",
+            "receipts",
+            "rules",
+            "labels",
+            "grant",
+            "revoke",
+            "grants",
+            "30617",
+        ],
         "subcommands": [
             {
                 "name": "create",
@@ -884,6 +952,129 @@ MCP_DOMAINS: list[dict[str, Any]] = [
                 "syntax": "buzz --format json repos default-branch <get|set> --repo <id> [--branch <name>]",
                 "mutates": True,
                 "notes": "Added in 1.0.0 CLI: inspects or changes the relay-hosted repository's default branch.",
+            },
+            {
+                "name": "effective",
+                "mcp_tool": "buzz_repos_effective",
+                "syntax": "buzz --format json repos effective --repo <id>",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): resolves effective merged Git governance rules for a repository.",
+            },
+            {
+                "name": "receipts",
+                "mcp_tool": "buzz_repos_receipts",
+                "syntax": "buzz --format json repos receipts --repo <id>",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): lists signed Git governance verification receipts for a repository.",
+            },
+            {
+                "name": "rules",
+                "mcp_tool": "buzz_repos_rules",
+                "syntax": "buzz --format json repos rules --repo <id>",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): inspects repository-scoped Git governance rules.",
+            },
+            {
+                "name": "labels",
+                "mcp_tool": "buzz_repos_labels",
+                "syntax": "buzz --format json repos labels --repo <id>",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): lists Git governance labels on a repository.",
+            },
+            {
+                "name": "grant",
+                "mcp_tool": "buzz_repos_grant",
+                "syntax": "buzz --format json repos grant --repo <id> --pubkey <hex-or-npub> --git <read|push|manage> [--for <duration> | --all]",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): grants time-bounded or full Git read/push/manage access on a repository.",
+            },
+            {
+                "name": "revoke",
+                "mcp_tool": "buzz_repos_revoke",
+                "syntax": "buzz --format json repos revoke --repo <id> --pubkey <hex-or-npub>",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): revokes a repository Git access grant.",
+            },
+            {
+                "name": "grants",
+                "mcp_tool": "buzz_repos_grants",
+                "syntax": "buzz --format json repos grants --repo <id>",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): lists active Git access grants on a repository.",
+            },
+        ],
+    },
+    {
+        "domain": "groups",
+        "introduced": "1.0.21",
+        "nips": ["NIP-29", "NIP-11"],
+        "summary": "Create and manage channel-native people groups (type=group channels, people only, never agents; gated on NIP-11 buzz-groups capability).",
+        "keywords": ["groups", "group", "people", "roster", "buzz-groups", "type=group", "handle", "mention"],
+        "subcommands": [
+            {
+                "name": "create",
+                "mcp_tool": "buzz_groups_create",
+                "syntax": "buzz --format json groups create --name <name> [--description <text>]",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI: creates a named people group (type=group channel; people only, never agents; requires NIP-11 buzz-groups).",
+            },
+            {
+                "name": "list",
+                "mcp_tool": "buzz_groups_list",
+                "syntax": "buzz --format json groups list",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI: lists people groups by querying #t:[\"group\"] channels (excluded from ordinary channels list).",
+            },
+            {
+                "name": "get",
+                "mcp_tool": "buzz_groups_get",
+                "syntax": "buzz --format json groups get --group <uuid>",
+                "mutates": False,
+                "notes": "Added in 1.0.21 CLI: inspects metadata and member roster for a people group.",
+            },
+            {
+                "name": "update",
+                "mcp_tool": "buzz_groups_update",
+                "syntax": "buzz --format json groups update --group <uuid> [--name <name>] [--description <text>]",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI: updates a people group's name, mentionable handle, or description.",
+            },
+            {
+                "name": "add",
+                "mcp_tool": "buzz_groups_add",
+                "syntax": "buzz --format json groups add --group <uuid> --pubkey <hex-or-npub> [--role member|admin|owner]",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI: adds a human member to a people group with role member, admin, or owner.",
+            },
+            {
+                "name": "remove",
+                "mcp_tool": "buzz_groups_remove",
+                "syntax": "buzz --format json groups remove --group <uuid> --pubkey <hex-or-npub>",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI: removes a member from a people group.",
+            },
+        ],
+    },
+    {
+        "domain": "gov",
+        "introduced": "1.0.21",
+        "nips": ["NIP-GG", "NIP-34"],
+        "summary": "Read and publish signed community Git governance documents (KIND_GOVERNANCE_STATE) with optimistic --expected precondition heads.",
+        "keywords": ["gov", "governance", "floor", "trusted", "nip-gg", "git", "expected", "precondition"],
+        "subcommands": [
+            {
+                "name": "floor",
+                "mcp_tool": "buzz_gov_floor",
+                "syntax": "buzz --format json gov floor <get|set> [--expected <event-id|absent>]",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): reads or updates the community Git governance floor policy with optimistic --expected precondition.",
+            },
+            {
+                "name": "trusted",
+                "mcp_tool": "buzz_gov_trusted",
+                "syntax": "buzz --format json gov trusted <get|set> [--expected <event-id|absent>]",
+                "mutates": True,
+                "notes": "Added in 1.0.21 CLI (NIP-GG): reads or updates the community Git governance trusted-signer roster with optimistic --expected precondition.",
             },
         ],
     },
@@ -1421,13 +1612,14 @@ def render_mcp_map_markdown(payload: dict[str, Any]) -> str:
             "",
             "## Official Upstream MCP Surfaces vs Zero-Daemon CLI",
             "",
-            "| Surface | Repository | Location | Transport | Notes |",
-            "| --- | --- | --- | --- | --- |",
+            "| Surface | Status | Repository | Location | Transport | Notes |",
+            "| --- | --- | --- | --- | --- | --- |",
         ]
     )
     for surf in surfaces:
+        status = surf.get("status", "active")
         lines.append(
-            f"| `{surf['name']}` | `{surf['repo']}` | `{surf['location']}` | {surf['transport']} | {surf['notes']} |"
+            f"| `{surf['name']}` | `{status}` | `{surf['repo']}` | `{surf['location']}` | {surf['transport']} | {surf['notes']} |"
         )
 
     lines.extend(["", "## Command Domains", ""])
@@ -1440,7 +1632,10 @@ def render_mcp_map_markdown(payload: dict[str, Any]) -> str:
         lines.append("| Subcommand | MCP Tool Equivalent | CLI Syntax | Mutates | Notes |")
         lines.append("| --- | --- | --- | --- | --- |")
         for sub in item["subcommands"]:
-            mutates = "yes" if sub["mutates"] else "no"
+            if sub.get("deprecated"):
+                mutates = "no (retired)"
+            else:
+                mutates = "yes" if sub["mutates"] else "no"
             lines.append(
                 f"| `{sub['name']}` | `{sub['mcp_tool']}` | `{sub['syntax']}` | {mutates} | {sub['notes']} |"
             )

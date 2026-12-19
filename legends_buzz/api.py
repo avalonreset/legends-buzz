@@ -37,15 +37,18 @@ from .desktop import (
 from .mcp_map import MCP_DOMAINS, mcp_domain_count, mcp_subcommand_count
 from .nip29 import (
     NIP29_KIND_EDIT_METADATA,
+    NIP29_KIND_GROUP_MEMBERS,
     NIP29_KIND_GROUP_METADATA,
     NIP29_KIND_GROUP_PINNED_EVENTS,
     NIP29_KIND_JOIN_REQUEST,
+    NIP29_KIND_MEMBERSHIP_DECISION,
     NIP29_KIND_UPDATE_PIN_LIST,
     build_join_request_event,
     build_subgroup_tree,
     build_update_pin_list_event,
     encode_naddr,
     inspect_nip29_payload,
+    parse_group_members_event,
     parse_group_metadata_event,
     parse_nip11_nip29,
     parse_nip29_invite_uri,
@@ -499,7 +502,7 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
 
 def _user_agent() -> str:
     pkg = sys.modules.get(__package__ or "legends_buzz")
-    ver = getattr(pkg, "__version__", "0.2.0")
+    ver = getattr(pkg, "__version__", "0.3.0")
     return f"legends-buzz/{ver}"
 
 
@@ -668,6 +671,28 @@ def probe_relay(
         connect_ip=connect_ip,
         sni_hostname=sni_host,
     )
+    try:
+        open_resp = _http_get(
+            f"{base_http}/open/",
+            timeout=timeout,
+            connect_ip=connect_ip,
+            sni_hostname=sni_host,
+        )
+        open_headers = open_resp.get("headers", {})
+        open_edge: dict[str, Any] = {
+            "ok": bool(open_resp["ok"]),
+            "status": open_resp["status"],
+            "redirect_blocked": False,
+            "has_csp": bool(open_headers.get("content-security-policy", "")),
+        }
+    except BuzzSecurityError as exc:
+        open_edge = {
+            "ok": False,
+            "status": 0,
+            "redirect_blocked": True,
+            "has_csp": False,
+            "detail": scrub_secrets(str(exc))[:200],
+        }
     ws_path_prefix = urllib.parse.urlsplit(target["ws_url"]).path.rstrip("/")
     pair_ws = _probe_pairing_websocket(
         hostname=target["hostname"],
@@ -733,6 +758,7 @@ def probe_relay(
             "supported_nips": supported_nips,
             "nip29": nip29_caps,
             "supports_nip29_subgroups": nip29_caps["subgroups"],
+            "supports_buzz_groups": nip29_caps["buzz_groups"],
             "auth_required": bool(limitation.get("auth_required")),
             "restricted_writes": bool(limitation.get("restricted_writes")),
             "requires_nip_fi": requires_nip_fi,
@@ -748,6 +774,7 @@ def probe_relay(
                 "has_csp": bool(invite_csp),
                 "cache_control": invite_headers.get("cache-control"),
             },
+            "open_edge": open_edge,
             "pairing_websocket": pair_ws,
         },
     }
@@ -905,6 +932,8 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
             "supports_format_agent": False,
             "supports_federated_identity": False,
             "supports_raw": False,
+            "supports_groups": False,
+            "supports_gov": False,
             "supports_channel_templates": False,
             "catalog_domain_count": mcp_domain_count(),
             "catalog_subcommand_count": mcp_subcommand_count(),
@@ -928,6 +957,8 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
     supports_format_agent = "agent:" in help_text or "'agent'" in help_text
     supports_federated_identity = "BUZZ_FEDERATED_IDENTITY_TOKEN" in help_text
     supports_raw = "raw" in discovered_groups
+    supports_groups = "groups" in discovered_groups
+    supports_gov = "gov" in discovered_groups
     supports_channel_templates = (
         "--template" in help_text
         or "--templates-file" in help_text
@@ -951,7 +982,9 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
                     supports_channel_templates = True
             except BuzzOperationError:
                 supports_channel_templates = False
-    has_1x_domains = any(group in discovered_groups for group in ("sidebar", "huddles", "projects", "auth", "raw"))
+    has_1x_domains = any(
+        group in discovered_groups for group in ("sidebar", "huddles", "projects", "auth", "raw", "groups", "gov")
+    )
     generation = "1.0.0+" if (has_1x_domains or supports_format_agent) else "0.5.x"
 
     return {
@@ -968,6 +1001,8 @@ def cli_inventory(buzz_bin: str | Path | None = None) -> dict[str, Any]:
         "supports_format_agent": supports_format_agent,
         "supports_federated_identity": supports_federated_identity,
         "supports_raw": supports_raw,
+        "supports_groups": supports_groups,
+        "supports_gov": supports_gov,
         "supports_channel_templates": supports_channel_templates,
         "catalog_domain_count": mcp_domain_count(),
         "catalog_subcommand_count": mcp_subcommand_count(),
@@ -988,6 +1023,7 @@ def membership_check(
         raise BuzzValidationError("A valid BUZZ_PRIVATE_KEY (nsec1... or 64-char hex) is required for membership-check.")
 
     probe = probe_relay(creds["relay_url"], allow_private_network=allow_private_network)
+    supports_buzz_groups = bool(probe.get("nip11", {}).get("supports_buzz_groups", False))
     if probe["nip11"]["requires_nip_fi"] and not creds["has_federated_token"]:
         return {
             "schema": "legends-buzz.membership-check/v1",
@@ -995,6 +1031,7 @@ def membership_check(
             "ok": False,
             "status": "nip_fi_required",
             "key": creds["key_classification"],
+            "supports_buzz_groups": supports_buzz_groups,
             "channel_count": 0,
             "channels": [],
             "unread": None,
@@ -1035,6 +1072,7 @@ def membership_check(
             "status": status,
             "exit_code": ch_res["exit_code"],
             "key": creds["key_classification"],
+            "supports_buzz_groups": supports_buzz_groups,
             "channel_count": 0,
             "channels": [],
             "unread": None,
@@ -1082,6 +1120,7 @@ def membership_check(
         "status": "member",
         "exit_code": 0,
         "key": creds["key_classification"],
+        "supports_buzz_groups": supports_buzz_groups,
         "channel_count": len(summarized_channels),
         "channels": summarized_channels,
         "unread": unread_summary,
@@ -1121,6 +1160,7 @@ def owner_access_audit(
 
     audited: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
+    nip_ma_channels: list[dict[str, str]] = []
     seen_shared_names: dict[str, list[str]] = {}
 
     for ch in membership["channels"]:
@@ -1169,17 +1209,33 @@ def owner_access_audit(
         else:
             members = []
 
-        if len(members) == 0:
-            audited.append(
+        raw_ma = (
+            (payload.get("membership_authority") if isinstance(payload, dict) else None)
+            or ch.get("membership_authority")
+        )
+        membership_authority = str(raw_ma).strip().lower() if raw_ma else None
+        if membership_authority:
+            nip_ma_channels.append(
                 {
                     "id": ch_id,
                     "name": ch_name,
-                    "member_count": 0,
-                    "admin_or_owner_count": 0,
-                    "expected_owner_present": True,
-                    "status": "open_default_channel",
+                    "membership_authority": membership_authority,
                 }
             )
+
+        if len(members) == 0:
+            open_entry: dict[str, Any] = {
+                "id": ch_id,
+                "name": ch_name,
+                "member_count": 0,
+                "admin_or_owner_count": 0,
+                "expected_owner_present": True,
+                "status": "open_default_channel",
+            }
+            if membership_authority:
+                open_entry["membership_authority"] = membership_authority
+                open_entry["nip_ma_enabled"] = True
+            audited.append(open_entry)
             continue
 
         owners_and_admins = [
@@ -1197,7 +1253,7 @@ def owner_access_audit(
                 for m in owners_and_admins
             )
 
-        entry = {
+        entry: dict[str, Any] = {
             "id": ch_id,
             "name": ch_name,
             "member_count": len(members),
@@ -1205,6 +1261,9 @@ def owner_access_audit(
             "expected_owner_present": matched_expected,
             "status": "ok" if (owners_and_admins and matched_expected) else "governance_gap",
         }
+        if membership_authority:
+            entry["membership_authority"] = membership_authority
+            entry["nip_ma_enabled"] = True
         audited.append(entry)
         if entry["status"] != "ok":
             gaps.append(entry)
@@ -1222,6 +1281,7 @@ def owner_access_audit(
         "audited_count": len(audited),
         "gap_count": len(gaps),
         "duplicate_channel_names": duplicate_channel_names,
+        "nip_ma_channels": nip_ma_channels,
         "audited_channels": audited,
         "gaps": gaps,
     }

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "legends-buzz"
-version = "0.2.0"
-description = "Self-hosted Block Buzz relay operations, 28-domain MCP-to-CLI agent routing, Jul-2026 NIP-29/NIP-OA/NIP-FI diagnostics, and desktop PE/asset verification for AI coding agents."
+version = "0.3.0"
+description = "Self-hosted Block Buzz relay operations, 30-domain MCP-to-CLI agent routing, Jul-2026 NIP-29/NIP-GG/NIP-MA/NIP-OA/NIP-FI diagnostics, and desktop PE/asset verification for AI coding agents."
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}

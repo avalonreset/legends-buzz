@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
         "mcp-map",
         help=f"Query the {domain_cnt}-domain / {subcmd_cnt}-subcommand MCP-to-CLI reference map.",
     )
-    mcp_p.add_argument("--domain", default=None, help="Filter to a single Buzz command domain (e.g. messages, projects, raw).")
+    mcp_p.add_argument("--domain", default=None, help="Filter to a single Buzz command domain (e.g. messages, groups, gov, repos, projects, raw).")
     mcp_p.add_argument("--intent", default=None, help="Search subcommands by natural-language intent.")
     mcp_p.add_argument("--format", choices=("json", "markdown"), default=None, help="Output format (json or markdown; default: json).")
     mcp_p.add_argument("--json", action="store_true", help="Convenience alias for --format json.")
@@ -105,8 +105,9 @@ def build_parser() -> argparse.ArgumentParser:
     nip29_p = sub.add_parser(
         "nip29-inspect",
         help=(
-            "Offline Jul-2026 NIP-29 parser and validator for kind:9010/39005 pin lists, "
-            "kind:39000/9002 subgroup/banner/hidden metadata, and naddr1...?invite=<code> URIs."
+            "Offline Jul-2026 NIP-29 and NIP-MA parser and validator for kind:9010/39005 pin lists, "
+            "kind:39000/9002 subgroup/banner/hidden/membership_authority metadata, kind:39002 rosters, "
+            "and naddr1...?invite=<code> URIs."
         ),
     )
     nip29_p.add_argument(
@@ -117,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     nip29_p.add_argument(
         "--event-json",
         default=None,
-        help="Inline JSON string for a NIP-29 event (kind 9002, 9010, 39000, 39005) or array of kind:39000 events.",
+        help="Inline JSON string for a NIP-29/NIP-MA event (kind 9002, 9010, 39000, 39002, 39005) or array of kind:39000 events.",
     )
     nip29_p.add_argument(
         "--event-file",

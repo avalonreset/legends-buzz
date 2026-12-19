@@ -44,6 +44,7 @@ from legends_buzz.blueprints import BLUEPRINTS, build_relay_upgrade_plan, get_bl
 from legends_buzz.cli import main as cli_main
 from legends_buzz.desktop import audit_desktop_install, inspect_pe_file, scan_embedded_frontend_assets
 from legends_buzz.mcp_map import (
+    ENV_VARS,
     EXIT_CODES,
     MCP_DOMAINS,
     OFFICIAL_MCP_SURFACES,
@@ -324,20 +325,100 @@ class CliInventoryTests(unittest.TestCase):
                 inv_old = cli_inventory(buzz_bin=fake_bin)
             self.assertTrue(inv_old["ok"])
             self.assertFalse(inv_old["supports_channel_templates"])
+            self.assertFalse(inv_old["supports_groups"])
+            self.assertFalse(inv_old["supports_gov"])
+
+    def test_cli_inventory_recognizes_groups_and_gov_domains(self) -> None:
+        v1021_help = (
+            "Usage: buzz [OPTIONS] <COMMAND>\n"
+            "Commands:\n"
+            "  channels  Manage channels\n"
+            "  groups    Manage people groups\n"
+            "  gov       Manage Git governance\n"
+            "  repos     Manage Git repositories\n"
+            "  raw       Raw Nostr escape hatch\n"
+            "Options:\n"
+            "  --format <FMT>  [possible values: json, compact, 'agent']\n"
+            "  --template <TEMPLATE>\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "buzz.exe"
+            fake_bin.write_bytes(_build_synthetic_pe(3, b"fake-buzz-1021"))
+            resolved = {
+                "found": True,
+                "source": "explicit",
+                "path": str(fake_bin),
+                "rejected_gui_collisions": [],
+            }
+            with (
+                mock.patch("legends_buzz.api.resolve_buzz_binary", return_value=resolved),
+                mock.patch(
+                    "legends_buzz.api.run_buzz_cli",
+                    return_value={"ok": True, "exit_code": 0, "stdout": v1021_help, "stderr": "", "json": None},
+                ),
+            ):
+                inv = cli_inventory(buzz_bin=fake_bin)
+            self.assertTrue(inv["ok"])
+            self.assertEqual(inv["generation"], "1.0.0+")
+            self.assertTrue(inv["supports_groups"])
+            self.assertTrue(inv["supports_gov"])
+            self.assertTrue(inv["supports_raw"])
+            self.assertIn("groups", inv["command_groups"])
+            self.assertIn("gov", inv["command_groups"])
+            self.assertEqual(inv["catalog_domain_count"], 30)
+            self.assertEqual(inv["catalog_subcommand_count"], 149)
 
 
 class McpMapAndBlueprintTests(unittest.TestCase):
-    def test_mcp_map_covers_all_28_domains_and_exit_codes(self) -> None:
-        self.assertEqual(len(MCP_DOMAINS), 28)
-        self.assertEqual(mcp_domain_count(), 28)
-        self.assertEqual(mcp_subcommand_count(), 134)
+    def test_mcp_map_covers_all_30_domains_and_exit_codes(self) -> None:
+        self.assertEqual(len(MCP_DOMAINS), 30)
+        self.assertEqual(mcp_domain_count(), 30)
+        self.assertEqual(mcp_subcommand_count(), 149)
         self.assertEqual(set(EXIT_CODES.keys()), {0, 1, 2, 3, 4, 5})
         full = query_mcp_map()
-        self.assertEqual(full["domain_count"], 28)
-        self.assertEqual(full["subcommand_count"], 134)
-        self.assertEqual(full["catalog_domain_count"], 28)
-        self.assertEqual(full["catalog_subcommand_count"], 134)
-        self.assertGreaterEqual(len(OFFICIAL_MCP_SURFACES), 3)
+        self.assertEqual(full["domain_count"], 30)
+        self.assertEqual(full["subcommand_count"], 149)
+        self.assertEqual(full["catalog_domain_count"], 30)
+        self.assertEqual(full["catalog_subcommand_count"], 149)
+        self.assertGreaterEqual(len(OFFICIAL_MCP_SURFACES), 4)
+
+        surfaces_by_name = {s["name"]: s for s in OFFICIAL_MCP_SURFACES}
+        self.assertEqual(surfaces_by_name["buzz-mcp"]["status"], "active")
+        self.assertIn("dist-buzz-mcp/buzz-mcp.mjs", surfaces_by_name["buzz-mcp"]["location"])
+        self.assertEqual(surfaces_by_name["buzz-native"]["status"], "active_debug_only")
+        self.assertEqual(surfaces_by_name["buzz-dev-mcp"]["status"], "removed")
+
+        env_by_name = {e["name"]: e for e in ENV_VARS}
+        self.assertIn("BUZZ_GIT_ORIGIN_CHANNEL_ID", env_by_name)
+        self.assertIn("BUZZ_GIT_ORIGIN_AGENT_NAME", env_by_name)
+        self.assertIn("fall back to json", env_by_name["BUZZ_OUTPUT_FORMAT"]["purpose"])
+
+        # Verify agents draft-create and draft-update are marked retired and non-mutating
+        agents_domain = query_mcp_map(domain="agents")["domains"][0]
+        agents_by_name = {s["name"]: s for s in agents_domain["subcommands"]}
+        for retired_cmd, mcp_repl in (("draft-create", "agent_create"), ("draft-update", "agent_update")):
+            entry = agents_by_name[retired_cmd]
+            self.assertTrue(entry.get("deprecated"))
+            self.assertFalse(entry["mutates"])
+            self.assertEqual(entry.get("status"), "retired")
+            self.assertIn(mcp_repl, entry.get("replacement", ""))
+
+        # Verify new groups (6), gov (2), and expanded repos (13) domains
+        groups_domain = query_mcp_map(domain="groups")
+        self.assertEqual(groups_domain["domain_count"], 1)
+        self.assertEqual(
+            [s["name"] for s in groups_domain["domains"][0]["subcommands"]],
+            ["create", "list", "get", "update", "add", "remove"],
+        )
+        gov_domain = query_mcp_map(domain="gov")
+        self.assertEqual(gov_domain["domain_count"], 1)
+        self.assertEqual([s["name"] for s in gov_domain["domains"][0]["subcommands"]], ["floor", "trusted"])
+
+        repos_domain = query_mcp_map(domain="repos")["domains"][0]
+        repo_subs = [s["name"] for s in repos_domain["subcommands"]]
+        self.assertEqual(len(repo_subs), 13)
+        for new_sub in ("effective", "receipts", "rules", "labels", "grant", "revoke", "grants"):
+            self.assertIn(new_sub, repo_subs)
 
         filtered = query_mcp_map(domain="projects")
         self.assertEqual(filtered["domain_count"], 1)
@@ -354,10 +435,12 @@ class McpMapAndBlueprintTests(unittest.TestCase):
         intent_res = query_mcp_map(intent="unread channels and thread replies")
         self.assertGreaterEqual(intent_res["domain_count"], 2)
 
-        md = render_mcp_map_markdown(filtered)
+        md = render_mcp_map_markdown(query_mcp_map(domain="agents"))
         self.assertIn("# Block Buzz MCP-to-CLI Reference Map", md)
+        self.assertIn("buzz-mcp", md)
         self.assertIn("buzz-native", md)
         self.assertIn("buzz-dev-mcp", md)
+        self.assertIn("no (retired)", md)
         self.assertNotIn("\u2014", md)
         self.assertNotIn("\u2013", md)
 
@@ -564,6 +647,20 @@ class MembershipAuditAndCanaryTests(unittest.TestCase):
                 res_ok = membership_check(env_file=env_file)
                 self.assertEqual(res_ok["status"], "member")
                 self.assertEqual(res_ok["channel_count"], 1)
+                self.assertFalse(res_ok["supports_buzz_groups"])
+
+            fake_probe_groups = {
+                "relay_url": "https://buzz.example.com",
+                "healthy": True,
+                "nip11": {"requires_nip_fi": False, "supports_buzz_groups": True},
+            }
+            with (
+                mock.patch("legends_buzz.api.probe_relay", return_value=fake_probe_groups),
+                mock.patch("legends_buzz.api.run_buzz_cli", return_value=fake_ok_cli),
+                mock.patch("legends_buzz.api.cli_inventory", return_value=fake_inv),
+            ):
+                res_groups = membership_check(env_file=env_file)
+                self.assertTrue(res_groups["supports_buzz_groups"])
 
     def test_owner_access_audit_flags_missing_owner(self) -> None:
         ch_uuid = "5ff0675d-acdd-5468-9b80-7a9bee474e56"
@@ -634,6 +731,44 @@ class MembershipAuditAndCanaryTests(unittest.TestCase):
                 self.assertTrue(audit["ok"])
                 self.assertEqual(audit["gap_count"], 0)
                 self.assertEqual(audit["expected_pubkey_normalized"], expected_hex)
+                self.assertEqual(audit["nip_ma_channels"], [])
+
+    def test_owner_access_audit_reports_nip_ma_membership_authority_channels(self) -> None:
+        ch_uuid = "5ff0675d-acdd-5468-9b80-7a9bee474e56"
+        owner_hex = "f87ad5a085eff18299c8409dc13be588444aa7db7d7ee41ef2de03d18f6400cb"
+        ma_hex = "c" * 64
+        fake_membership = {
+            "relay_url": "https://buzz.example.com",
+            "status": "member",
+            "channels": [{"id": ch_uuid, "name": "trusted-ops"}],
+            "remediation": None,
+        }
+        fake_members_cli = {
+            "ok": True,
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "",
+            "json": {
+                "membership_authority": ma_hex,
+                "members": [{"pubkey": owner_hex, "role": "owner"}],
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / "buzz.env"
+            env_file.write_text(
+                f"BUZZ_RELAY_URL=https://buzz.example.com\nBUZZ_PRIVATE_KEY={'d4' * 32}\n",
+                encoding="utf-8",
+            )
+            with (
+                mock.patch("legends_buzz.api.membership_check", return_value=fake_membership),
+                mock.patch("legends_buzz.api.run_buzz_cli", return_value=fake_members_cli),
+            ):
+                audit = owner_access_audit(env_file=env_file, expected_pubkey=owner_hex)
+                self.assertTrue(audit["ok"])
+                self.assertEqual(len(audit["nip_ma_channels"]), 1)
+                self.assertEqual(audit["nip_ma_channels"][0]["membership_authority"], ma_hex)
+                self.assertTrue(audit["audited_channels"][0]["nip_ma_enabled"])
+                self.assertEqual(audit["audited_channels"][0]["membership_authority"], ma_hex)
 
     def test_message_canary_preview_and_apply_lifecycle(self) -> None:
         fake_public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
@@ -743,7 +878,7 @@ class CliSmokeTests(unittest.TestCase):
             rc_mcp = cli_main(["mcp-map", "--json"])
         self.assertEqual(rc_mcp, 0)
         parsed_mcp = json.loads(buf_mcp.getvalue())
-        self.assertEqual(parsed_mcp["domain_count"], 28)
+        self.assertEqual(parsed_mcp["domain_count"], 30)
 
         buf_upg = io.StringIO()
         with mock.patch("sys.stdout", buf_upg):

@@ -51,15 +51,23 @@ Block Buzz provides relay-backed, cryptographically signed persistent memory (`N
   2. Apply a unified diff via `buzz mem patch <slug> --base-hash <sha256> < diff.patch`.
   3. If another writer updated the slug in the meantime, `buzz` exits with code `5` (`WRITE_CONFLICT`) so the agent can re-read and merge cleanly.
 
-## 3. Buzz `1.0.0` `buzzodz` Plugin & IFC Security Model
+## 5. Buzz `1.0.21` `buzzodz` Plugin Signing, Trust, Secret Vault, Bundled Webhooks & IFC
 
-In `block/buzz-app` (`1.0.0`), desktop extensibility and agent safety were expanded with three subsystems:
+In `block/buzz-app` (`v1.0.17` .. `v1.0.21`), desktop extensibility, plugin supply-chain security, and agent isolation were substantially hardened:
 
-1. **`buzzodz` Plugins**: Modular UI and workflow extensions scoped per community workspace.
-2. **`buzz-ifc` (Information Flow Control)**: Tracks taint and confidentiality labels across channels so an agent that reads sensitive data from a restricted private channel cannot inadvertently exfiltrate that content into a public channel or external webhook.
-3. **`buzz-agent-command`**: Dedicated helper binary (`bin/buzz-agent-command.exe`) that mediates command execution between the desktop agent controller and local CLI tools.
+1. **`buzzodz` Plugin Signing, Trust & Managed Distribution (`crates/plugin-manager`, `NIP-PS`)**:
+   - New CLI subcommands: `buzzodz plugin sign`, `buzzodz plugin pack`, `buzzodz plugin sign-policy`, `buzzodz plugin managed [--apply]`, `buzzodz plugin access [URL]`, and `buzzodz plugin trust [add|remove|self-developed]`.
+   - Security enforcement environment flags: `BUZZ_REQUIRE_PLUGIN_SIGNATURES=1`, `BUZZODZ_SAFE_MODE=1`, `BUZZ_MANAGED_PLUGINS`, `BUZZ_REPOSITORY_ACCESS`, and `BUZZ_PLUGIN_TRUST`.
+2. **`buzzodz` Secret Vault & Same-Source Credential Guards**:
+   - Rust modules `secret_vault.rs`, `secret_slots.rs`, `same_source.rs`, and `credential_target.rs` bind plugin secret slots to verified credential targets so third-party plugins cannot exfiltrate tokens across origins.
+3. **Bundled `webhooks` Plugin & `buzz-webhook-gateway`**:
+   - `block/buzz-app v1.0.17+` ships a bundled `webhooks` plugin (`src/bundled/webhooks`) backed by the `buzz-webhook-gateway` crate in `block/buzz`.
+4. **`buzz-ifc` (Information Flow Control)**:
+   - Tracks taint and confidentiality labels across channels so an agent that reads sensitive data from a restricted private channel cannot inadvertently exfiltrate that content into a public channel or external webhook.
+5. **`buzz-agent-command` & Standalone `buzz-mcp`**:
+   - Dedicated helper binary (`bin/buzz-agent-command.exe`) mediates command execution between the desktop agent controller and local CLI tools, while `dist-buzz-mcp/buzz-mcp.mjs` (`src/buzz-mcp/main.ts`) exposes `agent_create` and `agent_update` over stdio MCP after CLI `agents draft-create`/`draft-update` were retired.
 
-## 4. Durable SQLite Outbox Pattern for Custom External Bridges
+## 6. Durable SQLite Outbox Pattern for Custom External Bridges
 
 When bridging Block Buzz channels to external systems (such as infrastructure monitoring, voice synthesis, or external ticketing), never rely on in-memory WebSocket loops without persistent state:
 
@@ -72,8 +80,8 @@ Render the complete Python 3.11+ durable bridge state machine with:
 legends-buzz blueprint --name durable-bridge-guard
 ```
 
-## 5. See Also
+## 7. See Also
 
-- [Complete 28-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
-- [Identity, Relay Membership & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
+- [Complete 30-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
+- [Identity, Relay Membership, NIP-MA & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
 - [Troubleshooting & Anti-Patterns](troubleshooting.md)

@@ -27,7 +27,13 @@ def _find_typeset_root() -> Path:
 
 AVALON_ROOT = _find_typeset_root()
 sys.path.insert(0, str(AVALON_ROOT))
+import typeset  # noqa: E402
 from typeset import FONT, Typesetter, width  # noqa: E402
+
+# Enforce Legends Regular (400) strictly across all weights (never load Legends-Bold).
+if "legends" in typeset.FONTS and typeset.FONTS["legends"].get("400"):
+    _regular_legends = typeset.FONTS["legends"]["400"]
+    typeset.FONTS["legends"] = {w: _regular_legends for w in ("400", "500", "600", "700")}
 
 ROOT = Path(__file__).resolve().parent.parent
 REV = "r1"
@@ -52,7 +58,7 @@ def svg(vb: str, body: str, t: Typesetter = None) -> str:
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" width="100%">\n{defs}{body}</svg>\n'
 
 
-def button(t: Typesetter, cx: float, y: float, fill: str, label: str, size: float, weight: str = "600") -> str:
+def button(t: Typesetter, cx: float, y: float, fill: str, label: str, size: float, weight: str = "400") -> str:
     plain = re.sub(r"<[^>]+>|&\w+;", "", label)
     spacing = size * 0.1 if plain.isupper() else 0.0
     return t.run(cx, y, size, label, fill, weight, "middle", spacing)
@@ -119,7 +125,7 @@ def render_slot_2() -> None:
             [
                 "Validates Bech32 nsec1/npub1 &amp; hex64",
                 "keys, scrubs secrets, and routes all",
-                "28 Buzz domains via --format agent.",
+                "30 Buzz domains via --format agent.",
             ],
         ),
         (
@@ -260,7 +266,7 @@ def render_slot_4() -> None:
         + f'  <rect x="1" y="1" width="4" height="{h - 2}" rx="2" fill="#ff0000"/>\n'
     )
     head4 = "How zero-daemon Nostr routing and hash-locked relay gates work"
-    sub4 = "// 28-domain cli router + 6-surface relay engine"
+    sub4 = "// 30-domain cli router + 6-surface relay engine"
     assert x0 + width(head4, hd) + 12 <= x1 - width(sub4, lb), "Slot 4 header collides"
     body += t.run(x0, 26, hd, head4, "#ffffff", "700")
     body += t.run(x1, 26, lb, sub4, "#a1a1aa", "400", "end")
@@ -284,7 +290,7 @@ def render_slot_4() -> None:
     body += t.run(ltx + width(ltitle.replace("&amp;", "&"), ti) + 8, 73, lb, lsub, "#ff0000", "600")
     llines = (
         ("Validates Bech32 nsec1/npub1 &amp; PE CUI,", "#d4d4d8"),
-        ("routes 28 Buzz domains via --format agent,", "#a1a1aa"),
+        ("routes 30 Buzz domains via --format agent,", "#a1a1aa"),
         ("and probes 6 SSRF-guarded relay surfaces.", "#a1a1aa"),
     )
     for j, (lln, lcol) in enumerate(llines):
@@ -322,7 +328,7 @@ def render_slot_4() -> None:
     chip_top = 170
     base = chip_top + 13.5
     surfaces = (
-        ("01", "28-Domain CLI"),
+        ("01", "30-Domain CLI"),
         ("02", "6-Surface Probe"),
         ("03", "NIP-FI &amp; Owner"),
         ("04", "Thread Context"),
@@ -349,7 +355,7 @@ def render_slot_5() -> None:
     t = Typesetter()
     ti, lb = u("title", K_WIDE), u("label", K_WIDE)
     rows = [
-        ("Agent routing &amp; keys", "30-tool MCP bloat &amp; nsec1 keys in CLI flags", "28-domain --format agent CLI &amp; env key scrub"),
+        ("Agent routing &amp; keys", "30-tool MCP bloat &amp; nsec1 keys in CLI flags", "30-domain --format agent CLI &amp; env key scrub"),
         ("Relay &amp; NIP-FI 403s", "Root HTTP 200 check misses NIP-FI 403 gaps", "6-surface SSRF probe + NIP-OA/NIP-FI audit"),
         ("Threads &amp; media files", "Leaks shared-channel noise &amp; raw media files", "Connected kind:9 threads + 5-gate media check"),
         ("Canary &amp; desktop PE", "Unconfirmed posts &amp; Windows Buzz.exe hangs", "SHA-256 canary plan lock + Windows PE CUI guard"),

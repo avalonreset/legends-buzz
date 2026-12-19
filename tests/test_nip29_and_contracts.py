@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import legends_buzz
-from legends_buzz.api import BuzzValidationError, probe_relay
+from legends_buzz.api import BuzzSecurityError, BuzzValidationError, probe_relay
 from legends_buzz.cli import build_parser, main as cli_main
 from legends_buzz.mcp_map import (
     MCP_DOMAINS,
@@ -28,9 +28,11 @@ from legends_buzz.mcp_map import (
 )
 from legends_buzz.nip29 import (
     NIP29_KIND_EDIT_METADATA,
+    NIP29_KIND_GROUP_MEMBERS,
     NIP29_KIND_GROUP_METADATA,
     NIP29_KIND_GROUP_PINNED_EVENTS,
     NIP29_KIND_JOIN_REQUEST,
+    NIP29_KIND_MEMBERSHIP_DECISION,
     NIP29_KIND_UPDATE_PIN_LIST,
     _bech32_encode_tlv,
     build_join_request_event,
@@ -38,6 +40,7 @@ from legends_buzz.nip29 import (
     build_update_pin_list_event,
     encode_naddr,
     inspect_nip29_payload,
+    parse_group_members_event,
     parse_group_metadata_event,
     parse_nip11_nip29,
     parse_nip29_invite_uri,
@@ -584,24 +587,170 @@ class Nip29InviteUriTests(unittest.TestCase):
             inspect_nip29_payload({"kind": 1, "tags": []})
 
 
+class NipMaAndBuzzGroupsTests(unittest.TestCase):
+    def test_parse_group_metadata_membership_authority_valid_and_invalid(self) -> None:
+        ma_pk = "a" * 64
+        ev = {
+            "kind": NIP29_KIND_GROUP_METADATA,
+            "tags": [
+                ["d", "auth-room"],
+                ["name", "Authority Room"],
+                ["membership_authority", ma_pk.upper()],
+            ],
+        }
+        parsed = parse_group_metadata_event(ev)
+        self.assertTrue(parsed["ok"])
+        self.assertTrue(parsed["nip_ma_enabled"])
+        self.assertEqual(parsed["membership_authority"], ma_pk)
+        self.assertEqual(NIP29_KIND_MEMBERSHIP_DECISION, 9023)
+
+        # Invalid pubkey or duplicate membership_authority rejected
+        with self.assertRaises(BuzzValidationError):
+            parse_group_metadata_event({"kind": 39000, "tags": [["d", "g1"], ["membership_authority", "not-hex"]]})
+        with self.assertRaises(BuzzValidationError):
+            parse_group_metadata_event({"kind": 39000, "tags": [["d", "g1"], ["membership_authority"]]})
+        with self.assertRaises(BuzzValidationError):
+            parse_group_metadata_event(
+                {
+                    "kind": 39000,
+                    "tags": [["d", "g1"], ["membership_authority", ma_pk], ["membership_authority", "b" * 64]],
+                }
+            )
+
+    def test_parse_group_members_event_nip_ma_authority_signed_and_mismatch(self) -> None:
+        ma_pk = "c" * 64
+        relay_pk = "d" * 64
+        member_pk = "e" * 64
+
+        ev_ok = {
+            "kind": NIP29_KIND_GROUP_MEMBERS,
+            "pubkey": ma_pk,
+            "tags": [
+                ["d", "auth-room"],
+                ["membership_authority", ma_pk],
+                ["p", member_pk, "admin"],
+            ],
+        }
+        parsed_ok = inspect_nip29_payload(ev_ok)
+        self.assertTrue(parsed_ok["ok"])
+        self.assertTrue(parsed_ok["nip_ma_enabled"])
+        self.assertTrue(parsed_ok["authority_signed"])
+        self.assertFalse(parsed_ok["authority_mismatch"])
+        self.assertEqual(parsed_ok["member_count"], 1)
+        self.assertEqual(parsed_ok["members"][0]["roles"], ["admin"])
+
+        # Hostile relay signer mismatch returns ok=False and CLI exit 1
+        ev_mismatch = {
+            "kind": NIP29_KIND_GROUP_MEMBERS,
+            "pubkey": relay_pk,
+            "tags": [
+                ["d", "auth-room"],
+                ["membership_authority", ma_pk],
+                ["p", member_pk],
+            ],
+        }
+        parsed_bad = parse_group_members_event(ev_mismatch)
+        self.assertFalse(parsed_bad["ok"])
+        self.assertFalse(parsed_bad["authority_signed"])
+        self.assertTrue(parsed_bad["authority_mismatch"])
+
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = cli_main(["nip29-inspect", "--event-json", json.dumps(ev_mismatch)])
+        self.assertEqual(rc, 1)
+        self.assertTrue(json.loads(buf.getvalue())["authority_mismatch"])
+
+        # Standard kind:39002 without membership_authority passes cleanly
+        ev_plain = {
+            "kind": NIP29_KIND_GROUP_MEMBERS,
+            "pubkey": relay_pk,
+            "tags": [["d", "plain-room"], ["p", member_pk]],
+        }
+        parsed_plain = parse_group_members_event(ev_plain)
+        self.assertTrue(parsed_plain["ok"])
+        self.assertFalse(parsed_plain["nip_ma_enabled"])
+
+        # Malformed kind:39002 rejected
+        with self.assertRaises(BuzzValidationError):
+            parse_group_members_event({"kind": 39002, "tags": [["p", member_pk]]})
+        with self.assertRaises(BuzzValidationError):
+            parse_group_members_event({"kind": 39002, "tags": [["d", "r1"], ["p", "short"]]})
+        with self.assertRaises(BuzzValidationError):
+            parse_group_members_event({"kind": 39002, "pubkey": "bad", "tags": [["d", "r1"]]})
+
+    def test_nip11_buzz_groups_and_probe_relay_open_edge(self) -> None:
+        self.assertTrue(parse_nip11_nip29({"supported_nips": [1, 29, "buzz-groups"]})["buzz_groups"])
+        self.assertTrue(parse_nip11_nip29({"extensions": ["buzz-groups"]})["buzz_groups"])
+        self.assertTrue(parse_nip11_nip29({"buzz": {"groups": True}})["buzz_groups"])
+        self.assertFalse(parse_nip11_nip29({"supported_nips": [1, 11, 29]})["buzz_groups"])
+
+        fake_public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        fake_ws = {"ok": True, "status": 101, "elapsed_ms": 5.0, "accept_verified": True, "detail": "HTTP/1.1 101"}
+
+        def fake_http_get_redirect_open(url, headers=None, **kwargs):
+            if url.endswith("/_readiness"):
+                return {
+                    "ok": True,
+                    "status": 200,
+                    "elapsed_ms": 5.0,
+                    "body": "ok",
+                    "content_type": "text/plain",
+                    "headers": {"access-control-allow-origin": "tauri://localhost"},
+                }
+            if url.endswith("/health"):
+                return {"ok": True, "status": 200, "elapsed_ms": 4.0, "body": "ok", "content_type": "text/plain", "headers": {}}
+            if headers and headers.get("Accept") == "application/nostr+json":
+                doc = {
+                    "name": "Buzz 1.0.21 Relay",
+                    "supported_nips": [1, 11, 29, 42],
+                    "extensions": ["buzz-groups"],
+                    "nip29": {"subgroups": True},
+                }
+                return {"ok": True, "status": 200, "elapsed_ms": 5.0, "body": json.dumps(doc), "content_type": "application/nostr+json", "headers": {}}
+            if url.endswith("/open/"):
+                raise BuzzSecurityError("Refusing HTTP redirect (302) from https://buzz.example.com/open/")
+            return {
+                "ok": True,
+                "status": 200,
+                "elapsed_ms": 5.0,
+                "body": "<html>invite</html>",
+                "content_type": "text/html",
+                "headers": {"content-security-policy": "default-src 'self'"},
+            }
+
+        with (
+            mock.patch("socket.getaddrinfo", return_value=fake_public),
+            mock.patch("legends_buzz.api._http_get", side_effect=fake_http_get_redirect_open),
+            mock.patch("legends_buzz.api._probe_pairing_websocket", return_value=fake_ws),
+        ):
+            res = probe_relay("https://buzz.example.com")
+            self.assertTrue(res["healthy"])
+            self.assertTrue(res["nip11"]["supports_buzz_groups"])
+            self.assertTrue(res["production_surfaces"]["open_edge"]["redirect_blocked"])
+            self.assertFalse(res["production_surfaces"]["open_edge"]["ok"])
+
+
 class ContractAndIntegrityTests(unittest.TestCase):
     def test_mcp_map_count_consistency_across_docs_and_routes(self) -> None:
         domains = mcp_domain_count()
         subcommands = mcp_subcommand_count()
         self.assertEqual(domains, len(MCP_DOMAINS))
         self.assertEqual(subcommands, sum(len(d["subcommands"]) for d in MCP_DOMAINS))
-        self.assertEqual(domains, 28)
-        self.assertEqual(subcommands, 134)
+        self.assertEqual(domains, 30)
+        self.assertEqual(subcommands, 149)
 
         domain_names = {d["domain"] for d in MCP_DOMAINS}
+        self.assertIn("groups", domain_names)
+        self.assertIn("gov", domain_names)
         self.assertIn("raw", domain_names)
         self.assertIn("channel_templates", domain_names)
 
         surface_names = {s["name"] for s in OFFICIAL_MCP_SURFACES}
+        self.assertIn("buzz-mcp", surface_names)
         self.assertIn("buzz-dev-mcp", surface_names)
         self.assertIn("buzz-native", surface_names)
 
-        # Verify README, AGENT-RECIPE, and wiki do not retain stale 108/97 counts
+        # Verify README, AGENT-RECIPE, and wiki do not retain stale counts
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         recipe = (REPO_ROOT / "docs" / "AGENT-RECIPE.md").read_text(encoding="utf-8")
         wiki_map = (REPO_ROOT / "wiki" / "mcp-to-cli-complete-map.md").read_text(encoding="utf-8")
@@ -609,7 +758,10 @@ class ContractAndIntegrityTests(unittest.TestCase):
         self.assertIn(f"{domains} command domains", readme)
         self.assertIn(f"{domains}%20domains", readme)
         self.assertIn(f"{subcommands} subcommands", readme)
+        self.assertNotIn("134 subcommands", readme)
         self.assertNotIn("108 subcommands", readme)
+        self.assertNotIn("28 domains", readme)
+        self.assertNotIn("28 command domains", readme)
         self.assertNotIn("26 domains", readme)
         self.assertNotIn("26 command domains", readme)
         self.assertIn("Agent setup (via `cto-legends`)", readme)
@@ -617,6 +769,7 @@ class ContractAndIntegrityTests(unittest.TestCase):
         self.assertNotIn(legends_buzz.__version__, readme)
 
         self.assertIn(f"{domains} Buzz command domains and {subcommands} subcommands", recipe)
+        self.assertNotIn("134 subcommands", recipe)
         self.assertNotIn("108 subcommands", recipe)
         self.assertIn(f"{domains} Command Domains ({subcommands} Subcommands)", wiki_map)
 
@@ -678,18 +831,34 @@ class ContractAndIntegrityTests(unittest.TestCase):
             actual_sha = hashlib.sha256(raw).hexdigest()
             self.assertEqual(actual_sha, item["sha256"], f"SHA-256 mismatch for {item['path']}")
 
-        # Verify vault sources.md documents v1.0.11, desktop-v0.5.30, buzz-native, and expanded Block NIPs
+        # Verify vault sources.md documents v1.0.21, b396029f, desktop-v0.5.30, buzz-mcp, buzz-native, and 30 Block NIPs
         sources_txt = (vault_dir / "sources.md").read_text(encoding="utf-8")
-        self.assertIn("v1.0.11", sources_txt)
+        self.assertIn("v1.0.21", sources_txt)
+        self.assertIn("b396029f", sources_txt)
         self.assertIn("desktop-v0.5.30", sources_txt)
+        self.assertIn("dist-buzz-mcp/buzz-mcp.mjs", sources_txt)
         self.assertIn("native-mcp-client.mjs", sources_txt)
         self.assertIn("buzz-dev-mcp", sources_txt)
-        for nip in ("NIP-AA", "NIP-AE", "NIP-FI", "NIP-MP", "NIP-PM", "NIP-PMA", "NIP-WP"):
+        for nip in (
+            "NIP-AA",
+            "NIP-AE",
+            "NIP-B7-labels",
+            "NIP-FI",
+            "NIP-GG",
+            "NIP-LM",
+            "NIP-MA",
+            "NIP-MP",
+            "NIP-PM",
+            "NIP-PMA",
+            "NIP-PS",
+            "NIP-TT",
+            "NIP-WP",
+        ):
             self.assertIn(nip, sources_txt)
 
     def test_version_and_router_pin_parity(self) -> None:
         ver = legends_buzz.__version__
-        self.assertEqual(ver, "0.2.0")
+        self.assertEqual(ver, "0.3.0")
 
         pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn(f'version = "{ver}"', pyproject)

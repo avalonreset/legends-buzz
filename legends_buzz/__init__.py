@@ -1,7 +1,7 @@
 """legends-buzz: Self-hosted Block Buzz relay operations, MCP-to-CLI routing, NIP-29 diagnostics, and desktop/relay verification."""
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .api import (
     BuzzOperationError,
@@ -43,15 +43,18 @@ from .mcp_map import (
 )
 from .nip29 import (
     NIP29_KIND_EDIT_METADATA,
+    NIP29_KIND_GROUP_MEMBERS,
     NIP29_KIND_GROUP_METADATA,
     NIP29_KIND_GROUP_PINNED_EVENTS,
     NIP29_KIND_JOIN_REQUEST,
+    NIP29_KIND_MEMBERSHIP_DECISION,
     NIP29_KIND_UPDATE_PIN_LIST,
     build_join_request_event,
     build_subgroup_tree,
     build_update_pin_list_event,
     encode_naddr,
     inspect_nip29_payload,
+    parse_group_members_event,
     parse_group_metadata_event,
     parse_nip11_nip29,
     parse_nip29_invite_uri,
@@ -69,9 +72,11 @@ __all__ = [
     "EXIT_CODES",
     "MCP_DOMAINS",
     "NIP29_KIND_EDIT_METADATA",
+    "NIP29_KIND_GROUP_MEMBERS",
     "NIP29_KIND_GROUP_METADATA",
     "NIP29_KIND_GROUP_PINNED_EVENTS",
     "NIP29_KIND_JOIN_REQUEST",
+    "NIP29_KIND_MEMBERSHIP_DECISION",
     "NIP29_KIND_UPDATE_PIN_LIST",
     "OFFICIAL_MCP_SURFACES",
     "audit_desktop_install",
@@ -96,6 +101,7 @@ __all__ = [
     "normalize_pubkey",
     "owner_access_audit",
     "parse_env_file",
+    "parse_group_members_event",
     "parse_group_metadata_event",
     "parse_nip11_nip29",
     "parse_nip29_invite_uri",

@@ -1,4 +1,4 @@
-# Identity, Relay Membership & NIP-FI Federated Auth
+# Identity, Relay Membership, NIP-MA & NIP-FI Federated Auth
 
 ## 1. Three Distinct Layers of Access on a Buzz Relay
 
@@ -43,9 +43,25 @@ When a governance gap is detected on a channel, have the creating agent promote 
 buzz channels add-member --channel <channel-uuid> --pubkey <owner-hex-or-npub> --role admin --format json
 ```
 
-## 4. `NIP-FI` / `NIP-FA` Federated Enterprise Identity (`BUZZ-517`)
+## 4. `NIP-MA` Membership Authority (`kind:39002` & `kind:9023`)
 
-Starting in Block Buzz `0.5.27+` and `1.0.0`, relays can optionally enforce **Federated Identity (`NIP-FI` / `NIP-FA`)** to bind Nostr keypairs to enterprise OIDC / SSO sessions:
+Block Buzz (`block/buzz/docs/nips/NIP-MA.md`) adds an opt-in **Membership Authority (`NIP-MA`)** layer so clients and agents do not have to blindly trust a relay operator for channel rosters:
+
+- A channel declaring `["membership_authority", "<64-hex-pubkey>"]` in its `kind:39000` metadata (or `kind:9002` edit-metadata) delegates roster signing to that external authority key.
+- Under `NIP-MA`, `kind:39002` group member lists are signed by the declared `membership_authority` pubkey rather than the relay pubkey, and membership requests receive signed `kind:9023` decision events.
+- Use `legends-buzz nip29-inspect --event-json '<kind-39000-or-39002>'` to validate `membership_authority` pubkeys and detect `authority_mismatch` when a `kind:39002` event's signer does not match its declared authority.
+- `legends-buzz owner-access-audit` reports any `NIP-MA`-enabled channels in `nip_ma_channels` so operators know which rosters are externally attested.
+
+## 5. `groups` (`type=group`) vs Ordinary Channels
+
+Starting in `block/buzz-app v1.0.21`, channel-native **people groups** (`buzz groups create|list|get|update|add|remove`, roles `member|admin|owner`) are stored as `type=group` channels (people only, never agents):
+
+- Ordinary channel reads (`buzz channels list`) intentionally exclude `type=group` channels.
+- `buzz groups` commands query `#t:["group"]` and verify NIP-11 `buzz-groups` support before operating (`relay-probe` reports `nip11.supports_buzz_groups` and `membership-check` surfaces `supports_buzz_groups`).
+
+## 6. `NIP-FI` / `NIP-FA` Federated Enterprise Identity (`BUZZ-517`) & Virtual Allowlists
+
+Starting in Block Buzz `0.5.27+` and `1.0.x`, relays can optionally enforce **Federated Identity (`NIP-FI` / `NIP-FA`)** to bind Nostr keypairs to enterprise OIDC / SSO sessions (expanded in `v1.0.21` with `nip_fi_virtual_allowlist` migration `20261215160634`):
 
 - When a relay enforces `NIP-FI`, NIP-11 relay metadata advertises federated identity requirements (`requires_nip_fi = true` in `legends-buzz relay-probe`).
 - CLI invocations against a `NIP-FI` relay require two environment variables in addition to `BUZZ_PRIVATE_KEY`:
@@ -54,7 +70,7 @@ Starting in Block Buzz `0.5.27+` and `1.0.0`, relays can optionally enforce **Fe
 - On each request, `buzz` exchanges the session token with the adapter to mint a short-lived cryptographic assertion proving the Nostr pubkey belongs to an active enterprise identity.
 - Self-hosted community relays that do not use enterprise OIDC keep `NIP-FI` disabled and authenticate solely via `BUZZ_PRIVATE_KEY` + `NIP-29` community membership.
 
-## 5. See Also
+## 7. See Also
 
 - [Self-Hosted Relay Setup, Migrations & Zero-Downtime Upgrades](relay-self-hosting-and-upgrades.md)
 - [ACP Subscription Agents, Buzzodz Plugins & Durable Bridges](agents-acp-and-bridges.md)

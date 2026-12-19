@@ -2,44 +2,44 @@
   "schema": "legends.knowledge-pack/v1",
   "id": "buzz",
   "module": "legends-buzz",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "entrypoint": "index.md",
   "files": [
     {
       "path": "agents-acp-and-bridges.md",
-      "sha256": "eca4d2a78b82355cf321198412efe3b72d906e7e4f0c65fc7c065ba424a3e090"
+      "sha256": "82f8ce627e223909d69526418318150aadd43b2e93e7656637db961bb8a27eaf"
     },
     {
       "path": "architecture-0x-and-1x.md",
-      "sha256": "1e176c7f8ac2de9f11f909d30bb79676e262f68ab759b538ed7e10839c22ee09"
+      "sha256": "fcafa187b7dd1b7c1467960ca7c88bd25f251516cab19af754007652e40634f0"
     },
     {
       "path": "identity-membership-and-nip-fi.md",
-      "sha256": "13449d8d426c035a5f54de50203c1113e81f6a9a4c0ec7f1015f5de11b071d39"
+      "sha256": "006d7ff8173ead2f142aa1dd4cf55773d81f087e3ad232a5ef54d2eadfce4b64"
     },
     {
       "path": "index.md",
-      "sha256": "d2daaf04eeee3516d9aff7c0d3b243f60cebef4140044f8b44489d547c88cf78"
+      "sha256": "335bf4a6be1c01ff774c893287353ad60a4c02c481e6c38e59184b108918155e"
     },
     {
       "path": "mcp-to-cli-complete-map.md",
-      "sha256": "26aa33ed83c9d199b8fc26027bc052a8cc23c2a76b06ba006423b856000725cb"
+      "sha256": "3d99e36fc2fb62394e947ca71e1eacd22daf5a0c8b68b1bac967a259421c5c1e"
     },
     {
       "path": "moderation-projects-and-workflows.md",
-      "sha256": "73b385a8c9a2bfe2b3a6f12c94a4d7afc179c28d08a3248c56392dc389af4013"
+      "sha256": "689f0988b4f6d8facff07b81dec313e6a256dc008136296d727b15e3797caed7"
     },
     {
       "path": "overview.md",
-      "sha256": "c7b85623b0e6695547be199e129fdd5acc0d605553f31417c632cefed90fff6d"
+      "sha256": "2caec58c4beb0fc1aec510eb3c19089c485277d2e29a6558425bf2f4f21fb34a"
     },
     {
       "path": "relay-self-hosting-and-upgrades.md",
-      "sha256": "a5a0432effaa47d072e4eba93c653c7db4f1998c6fde0330e48d601d9f0670c4"
+      "sha256": "a1fde9e5d8700a7da1b0847c4ca73b0a4e74f3720c1114dfae994f77e53c2815"
     },
     {
       "path": "sources.md",
-      "sha256": "099b9f6a3127f9b2ae24087d4e37f44c2e40440e1029bbed27d80c62cd666004"
+      "sha256": "c6347f9a316bfce5796ae66f2d2f0950e27a9d37c5616d58ab958f2a73571536"
     },
     {
       "path": "templates/canary-verification-receipt.md",
@@ -55,12 +55,12 @@
     },
     {
       "path": "troubleshooting.md",
-      "sha256": "0e8fe82ac213bf200700305b11b4cdf7d6be039c7f3f31db481935296fcbc992"
+      "sha256": "76d7df2c9b096be82ab40e25d2da1237c5694c3ecf9b22f10b60bfc12e926c1a"
     }
   ],
   "ontology": {
     "suggested_home": "wiki/library/legends-buzz/buzz",
-    "purpose": "Operate self-hosted Block Buzz relays, 28-domain MCP-to-CLI agent routing, Jul-2026 NIP-29/NIP-OA/NIP-FI membership governance, and desktop PE/asset verification.",
+    "purpose": "Operate self-hosted Block Buzz relays, 30-domain MCP-to-CLI agent routing, Jul-2026 NIP-29/NIP-GG/NIP-MA/NIP-OA/NIP-FI membership governance, and desktop PE/asset verification.",
     "kind": "library"
   }
 }

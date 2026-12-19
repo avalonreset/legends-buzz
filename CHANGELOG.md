@@ -2,6 +2,22 @@
 
 All notable changes to `legends-buzz` are documented in this file.
 
+## [0.3.0] - 2026-12-19
+
+### Added
+- **Upstream `block/buzz-app v1.0.21` (`block/buzz` rev `b396029f`) CLI & Governance Parity (`legends_buzz/mcp_map.py`)**:
+  - Added the `groups` domain (6 subcommands: `create`, `list`, `get`, `update`, `add`, `remove`) for channel-native people groups (`type=group`, gated on NIP-11 `buzz-groups`).
+  - Added the `gov` domain (2 subcommands: `floor`, `trusted`) for `NIP-GG` community Git governance documents (`KIND_GOVERNANCE_STATE`) with optimistic `--expected <event-id|absent>` precondition heads.
+  - Added 7 new `NIP-GG` subcommands to `repos` (`effective`, `receipts`, `rules`, `labels`, `grant`, `revoke`, `grants`).
+  - Documented `BUZZ_GIT_ORIGIN_CHANNEL_ID` and `BUZZ_GIT_ORIGIN_AGENT_NAME` ACP Git provenance environment variables and the `BUZZ_OUTPUT_FORMAT` fallback-to-`json` behavior.
+- **`NIP-MA` Membership Authority, `/open/` Edge & `buzz-groups` Diagnostics (`legends_buzz/nip29.py`, `legends_buzz/api.py`)**:
+  - Added `NIP-MA` `membership_authority` tag validation in `parse_group_metadata_event()` (`kind:39000`/`9002`), added `parse_group_members_event()` (`kind:39002`) with authority-signer verification (`authority_signed` / `authority_mismatch`) dispatched by `nip29-inspect`, and surfaced `nip_ma_channels` in `owner-access-audit`.
+  - Updated `cli-inventory` to recognize `groups` and `gov` (`supports_groups`, `supports_gov`), updated `parse_nip11_nip29()` and `relay-probe` to detect NIP-11 `buzz-groups` and probe the HTTPS `/open/` front without following redirects, and surfaced `supports_buzz_groups` in `membership-check`.
+
+### Changed
+- **Retired CLI Agent Drafts & Updated Official MCP Surfaces**: Annotated `agents draft-create` and `draft-update` as retired upstream (`deprecated: true`, `mutates: false`, exit `1` / `CliError::Usage`) pointing to standalone `buzz-mcp` (`agent_create` / `agent_update`). Added standalone Node stdio `buzz-mcp` (`block/buzz-app` `src/buzz-mcp/main.ts` -> `dist-buzz-mcp/buzz-mcp.mjs`, `@modelcontextprotocol/server 2.5.0`) to `OFFICIAL_MCP_SURFACES`, clarified `buzz-native` debug-build scope, and marked deleted `crates/buzz-dev-mcp` as `removed` (`1.0.17+`).
+- **Knowledge Pack, 30-NIP Index & Security Docs Refresh**: Updated `routes.json`, `README.md`, `docs/AGENT-RECIPE.md`, `references/sources.md`, `wiki/`, and `knowledge/buzz/` (`pack.json` SHA-256 hashes) to **30 domains / 149 subcommands**, pinned `block/buzz-app v1.0.21` (`b396029f`, Tauri `2.13.1`), expanded the Block Custom NIPs index to 30 specs (adding `NIP-GG`, `NIP-MA`, `NIP-B7-labels`, `NIP-LM`, `NIP-PS`, `NIP-TT`), and documented `buzzodz` plugin signing/trust/secret vault, bundled `webhooks`, removed build-time env vars, `106 -> 156` SQLx migrations, and macOS DPoP (`dpop-stage-1-2.md`).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

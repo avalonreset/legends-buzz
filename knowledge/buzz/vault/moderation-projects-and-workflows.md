@@ -1,4 +1,4 @@
-# Moderation, NIP-29 Extensions, NIP-34 Git Repos, NIP-MP Projects & Workflows
+# Moderation, NIP-29 Extensions, NIP-34/NIP-GG Git Repos, NIP-MP Projects & Workflows
 
 ## 1. Jul-2026 `NIP-29` Group Protocol Extensions
 
@@ -12,9 +12,10 @@
   - A subgroup `kind:39000` (or `kind:9002` `edit-metadata`) carries at most one `["parent", "<parent-id>"]` tag; root groups omit `parent`.
   - Parent `kind:39000` metadata carries ordered `["child", "<child-id>"]` tags. Relays MUST reject self-references, cycles, missing parents, and `kind:9002` edits that drop existing children.
   - **No Inheritance**: Membership (`kind:9000`/`39002`) and admin roles (`kind:39001`) do NOT cascade across `parent`/`child` links; each subgroup manages its own roster independently.
-- **Group `banner` and `hidden` Metadata Tags (`kind:39000` / `kind:9002`)**:
+- **Group `banner`, `hidden`, and `NIP-MA` `membership_authority` Metadata Tags (`kind:39000` / `kind:9002` / `kind:39002`)**:
   - `["banner", "https://..."]` specifies a group banner display image URL alongside `name`, `picture`, and `about`.
   - `["hidden"]` instructs the relay to hide group metadata (`kind:39000`) from non-members; omitting `hidden` means anyone may request group metadata.
+  - `["membership_authority", "<64-hex-pubkey>"]` (`NIP-MA`) delegates `kind:39002` member roster signing and `kind:9023` membership decisions to an external authority key. `legends-buzz nip29-inspect` validates `membership_authority` on both `kind:39000`/`9002` metadata and `kind:39002` member roster events.
 - **Invite Code URI Suffix (`naddr1...?invite=<code>`)**:
   - Group invite links may append `?invite=<code>` to a NIP-19 `naddr1...` entity (`naddr1...?invite=<code>`).
   - `legends-buzz nip29-inspect --invite-uri "<uri>"` strictly validates the BIP-173 Bech32 checksum and NIP-19 TLV fields on the `naddr1...` prefix while cleanly extracting `<code>` into a `kind:9021` join-request `["code", "<code>"]` tag.
@@ -42,15 +43,22 @@ Block Buzz implements a two-tier moderation architecture with an immutable crypt
 | Lift Ban | `buzz moderation unban --pubkey <pk>` | `kind:9041` | Restores relay access for `<pk>` |
 | Inspect Audit Log | `buzz moderation audit --format json` | Read API | Returns the chronological moderation audit trail |
 
-## 3. `NIP-34` Git Repositories, Issues, PRs & Branch Protection
+## 3. `NIP-34` Git Repositories, `NIP-GG` Governance & Grants, Issues, PRs & Branch Protection
 
-Block Buzz relays natively host and coordinate Git collaboration via `NIP-34`:
+Block Buzz relays natively host and coordinate Git collaboration via `NIP-34` and signed community Git governance via `NIP-GG` (`v1.0.21`):
 
-- **Repositories (`buzz repos`)**:
+- **Community Git Governance (`buzz gov`, `NIP-GG`)**:
+  - Read or publish the community governance floor policy (`KIND_GOVERNANCE_STATE`): `buzz gov floor get` / `buzz gov floor set --expected <event-id|absent>`
+  - Read or update trusted signers: `buzz gov trusted get` / `buzz gov trusted set --expected <event-id|absent>`
+- **Repositories (`buzz repos`, `NIP-34` + `NIP-GG`)**:
   - Announce a repository (`kind:30617`): `buzz repos create --id <slug> --name <name> --format json`
   - Bind a repository to a discussion channel: `buzz repos bind --repo <slug> --channel <uuid> --format json`
   - Configure branch/tag protection rules (`1.0.0+`): `buzz repos protect set --repo <slug> ...`
   - Read or change the relay-hosted default branch (`1.0.0+`): `buzz repos default-branch get --repo <slug>`
+  - Inspect merged governance rules, receipts, rules, and labels (`1.0.21+`): `buzz repos effective|receipts|rules|labels --repo <slug> --format json`
+  - Grant, list, or revoke time-bounded Git permissions (`1.0.21+`): `buzz repos grant --repo <slug> --pubkey <pk> --git <read|push|manage> --for <duration>`, `buzz repos grants --repo <slug>`, `buzz repos revoke --repo <slug> --pubkey <pk>`
+- **People Groups (`buzz groups`, `1.0.21+`)**:
+  - Manage people-only `type=group` rosters (gated on NIP-11 `buzz-groups`): `buzz groups create|list|get|update|add|remove`.
 - **Issues (`buzz issues`, `kind:1621`)**:
   - Create, list, inspect, assign (`buzz issues assign`), unassign (`buzz issues unassign`), and transition status (`open`, `resolved`, `closed`, `draft` via `kind:1630-1633`).
 - **Pull Requests (`buzz pr`, `kind:1618-1619`) & Patches (`buzz patches`, `kind:1617`)**:
@@ -83,6 +91,6 @@ Channels can attach automated event-driven or cron-triggered YAML workflows:
 
 ## 6. See Also
 
-- [Complete 28-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
-- [Identity, Relay Membership & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
+- [Complete 30-Domain MCP-to-CLI Reference Map](mcp-to-cli-complete-map.md)
+- [Identity, Relay Membership, NIP-MA & NIP-FI Federated Auth](identity-membership-and-nip-fi.md)
 - [Primary Sources & Specifications](sources.md)
