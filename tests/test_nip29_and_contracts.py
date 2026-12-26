@@ -680,9 +680,15 @@ class NipMaAndBuzzGroupsTests(unittest.TestCase):
 
     def test_nip11_buzz_groups_and_probe_relay_open_edge(self) -> None:
         self.assertTrue(parse_nip11_nip29({"supported_nips": [1, 29, "buzz-groups"]})["buzz_groups"])
+        self.assertTrue(
+            parse_nip11_nip29({"supported_extensions": ["nip-er", "buzz-groups", "buzz-push-v1"]})["buzz_groups"]
+        )
         self.assertTrue(parse_nip11_nip29({"extensions": ["buzz-groups"]})["buzz_groups"])
         self.assertTrue(parse_nip11_nip29({"buzz": {"groups": True}})["buzz_groups"])
         self.assertFalse(parse_nip11_nip29({"supported_nips": [1, 11, 29]})["buzz_groups"])
+        self.assertFalse(
+            parse_nip11_nip29({"supported_extensions": ["nip-er", "buzz-push-v1"]})["buzz_groups"]
+        )
 
         fake_public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
         fake_ws = {"ok": True, "status": 101, "elapsed_ms": 5.0, "accept_verified": True, "detail": "HTTP/1.1 101"}

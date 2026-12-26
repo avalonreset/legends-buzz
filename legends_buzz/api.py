@@ -565,6 +565,17 @@ def _http_get(
         raise BuzzOperationError(f"HTTP request to {url} failed: {scrub_secrets(str(exc))}") from exc
 
 
+def _recv_http_head(sock: socket.socket, limit: int = 8192) -> str:
+    """Read an HTTP response head across multiple TCP/TLS segments until CRLFCRLF or byte cap."""
+    buf = b""
+    while b"\r\n\r\n" not in buf and len(buf) < limit:
+        chunk = sock.recv(2048)
+        if not chunk:
+            break
+        buf += chunk
+    return buf.decode("latin1", errors="replace")
+
+
 def _probe_pairing_websocket(
     hostname: str,
     port: int,
@@ -597,10 +608,10 @@ def _probe_pairing_websocket(
                 ctx = ssl.create_default_context()
                 with ctx.wrap_socket(raw_sock, server_hostname=hostname) as tls_sock:
                     tls_sock.sendall(req.encode("ascii"))
-                    resp_raw = tls_sock.recv(2048).decode("latin1", errors="replace")
+                    resp_raw = _recv_http_head(tls_sock)
             else:
                 raw_sock.sendall(req.encode("ascii"))
-                resp_raw = raw_sock.recv(2048).decode("latin1", errors="replace")
+                resp_raw = _recv_http_head(raw_sock)
     except OSError as exc:
         return {
             "ok": False,
@@ -895,8 +906,16 @@ def run_buzz_cli(
         raise BuzzOperationError(f"Failed to execute buzz CLI: {scrub_secrets(str(exc))}") from exc
 
     elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
-    stdout_clean = scrub_secrets(proc.stdout.strip())
-    stderr_clean = scrub_secrets(proc.stderr.strip())
+    known = [s.strip() for s in (private_key, federated_token) if s and len(s.strip()) >= 16]
+
+    def _redact_known(text: str) -> str:
+        for secret in known:
+            for variant in {secret, secret.lower(), secret.upper()}:
+                text = text.replace(variant, "[REDACTED_KNOWN_SECRET]")
+        return text
+
+    stdout_clean = scrub_secrets(_redact_known(proc.stdout.strip()))
+    stderr_clean = scrub_secrets(_redact_known(proc.stderr.strip()))
     parsed_json: Any = None
     if stdout_clean.startswith("{") or stdout_clean.startswith("["):
         try:
@@ -1297,6 +1316,18 @@ def _parse_imeta_tag(parts: list[Any]) -> dict[str, str]:
     return fields
 
 
+def _safe_created_at(item: dict[str, Any]) -> int:
+    """Coerce an event created_at field to a bounded POSIX timestamp without crashing on malformed inputs."""
+    raw = item.get("created_at", 0)
+    if isinstance(raw, bool):
+        return 0
+    try:
+        value = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return value if 0 <= value <= 253402300799 else 0
+
+
 def thread_context(
     channel_id: str,
     event_id: str,
@@ -1332,7 +1363,17 @@ def thread_context(
     if not msg_res["ok"] or not isinstance(msg_res["json"], list):
         raise BuzzOperationError(f"Failed to read channel messages: {msg_res['stderr'] or msg_res['stdout']}")
 
-    events = [item for item in msg_res["json"] if isinstance(item, dict)]
+    events: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in msg_res["json"]:
+        if not isinstance(item, dict):
+            continue
+        item_key = str(item.get("id", "")).lower()
+        if item_key and item_key in seen_ids:
+            continue
+        if item_key:
+            seen_ids.add(item_key)
+        events.append(item)
     by_id = {str(item.get("id", "")).lower(): item for item in events if item.get("id")}
     if canonical_event not in by_id:
         raise BuzzOperationError(f"Target event {canonical_event} was not found in recent history for channel {canonical_channel}.")
@@ -1375,13 +1416,13 @@ def thread_context(
             )
         if is_dm:
             dm_fallback_used = True
-            thread_items = sorted(events, key=lambda x: int(x.get("created_at", 0)))[-limit:]
+            thread_items = sorted(events, key=_safe_created_at)[-limit:]
         else:
             thread_items = [by_id[canonical_event]]
     else:
         thread_items = sorted(
             (item for item in events if str(item.get("id", "")).lower() in connected),
-            key=lambda x: int(x.get("created_at", 0)),
+            key=_safe_created_at,
         )[-limit:]
 
     messages_out: list[dict[str, Any]] = []
@@ -1394,7 +1435,7 @@ def thread_context(
         author = str(item.get("pubkey", "unknown")).lower()
         if author not in participants:
             participants.append(author)
-        created_at = int(item.get("created_at", 0))
+        created_at = _safe_created_at(item)
         iso_stamp = dt.datetime.fromtimestamp(created_at, tz=dt.timezone.utc).isoformat()
         content = re.sub(r"\s+", " ", str(item.get("content", ""))).strip()[:2000]
         tags = item.get("tags") if isinstance(item.get("tags"), list) else []

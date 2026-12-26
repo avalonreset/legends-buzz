@@ -638,19 +638,19 @@ class BuzzOutboxStore:
 
     def should_process_inbound(self, event: dict[str, Any], bridge_pubkey: str) -> bool:
         \"\"\"Return True only if event is not authored by the bridge and has not been seen before.\"\"\"
-        event_id = str(event.get("id", "")).strip()
+        bridge = bridge_pubkey.strip().lower()
+        if len(bridge) != 64 or any(ch not in "0123456789abcdef" for ch in bridge):
+            raise ValueError("bridge_pubkey must be 64-char hex; decode npub1... before calling.")
+        event_id = str(event.get("id", "")).strip().lower()
         author = str(event.get("pubkey", "")).strip().lower()
-        if not event_id or author == bridge_pubkey.strip().lower():
+        if not event_id or author == bridge:
             return False
-        cur = self.conn.execute("SELECT 1 FROM seen_events WHERE event_id = ?", (event_id,))
-        if cur.fetchone() is not None:
-            return False
-        self.conn.execute(
-            "INSERT INTO seen_events (event_id, pubkey, channel_id, recorded_at) VALUES (?, ?, ?, ?)",
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO seen_events (event_id, pubkey, channel_id, recorded_at) VALUES (?, ?, ?, ?)",
             (event_id, author, str(event.get("channel_id", "")), int(time.time())),
         )
         self.conn.commit()
-        return True
+        return cur.rowcount == 1
 
     def enqueue(self, channel_id: str, content: str, source_id: str) -> str:
         \"\"\"Idempotently enqueue an outbound message for delivery to Buzz.\"\"\"

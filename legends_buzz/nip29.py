@@ -1032,7 +1032,7 @@ def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]
 
 def _advertises_buzz_groups(doc: dict[str, Any]) -> bool:
     """Detect whether a NIP-11 relay document advertises the `buzz-groups` extension."""
-    for key in ("supported_nips", "extensions", "capabilities", "buzz_extensions"):
+    for key in ("supported_nips", "supported_extensions", "extensions", "capabilities", "buzz_extensions"):
         val = doc.get(key)
         if isinstance(val, list) and any(str(item).strip().lower() == "buzz-groups" for item in val):
             return True
@@ -1041,7 +1041,7 @@ def _advertises_buzz_groups(doc: dict[str, Any]) -> bool:
         if isinstance(container, dict):
             if container.get("buzz-groups") is True or container.get("groups") is True:
                 return True
-            for sub_key in ("extensions", "capabilities"):
+            for sub_key in ("supported_extensions", "extensions", "capabilities"):
                 exts = container.get(sub_key)
                 if isinstance(exts, list) and any(str(item).strip().lower() == "buzz-groups" for item in exts):
                     return True
