@@ -604,7 +604,9 @@ class NipMaAndBuzzGroupsTests(unittest.TestCase):
         self.assertEqual(parsed["membership_authority"], ma_pk)
         self.assertEqual(NIP29_KIND_MEMBERSHIP_DECISION, 9023)
 
-        # Invalid pubkey or duplicate membership_authority rejected
+        # Invalid pubkey, duplicate membership_authority, or kind:9002 edit-metadata rejected
+        with self.assertRaises(BuzzValidationError):
+            parse_group_metadata_event({"kind": 9002, "tags": [["h", "ops"], ["membership_authority", ma_pk]]})
         with self.assertRaises(BuzzValidationError):
             parse_group_metadata_event({"kind": 39000, "tags": [["d", "g1"], ["membership_authority", "not-hex"]]})
         with self.assertRaises(BuzzValidationError):
@@ -639,8 +641,8 @@ class NipMaAndBuzzGroupsTests(unittest.TestCase):
         self.assertEqual(parsed_ok["member_count"], 1)
         self.assertEqual(parsed_ok["members"][0]["roles"], ["admin"])
 
-        # Hostile relay signer mismatch returns ok=False and CLI exit 1
-        ev_mismatch = {
+        # Valid NIP-MA authority handoff (A -> B) without --expected-authority succeeds
+        ev_handoff = {
             "kind": NIP29_KIND_GROUP_MEMBERS,
             "pubkey": relay_pk,
             "tags": [
@@ -649,16 +651,68 @@ class NipMaAndBuzzGroupsTests(unittest.TestCase):
                 ["p", member_pk],
             ],
         }
-        parsed_bad = parse_group_members_event(ev_mismatch)
+        parsed_handoff = parse_group_members_event(ev_handoff)
+        self.assertTrue(parsed_handoff["ok"])
+        self.assertTrue(parsed_handoff["nip_ma_enabled"])
+        self.assertEqual(parsed_handoff["authority_transition"], "handoff_or_upgrade")
+        self.assertEqual(parsed_handoff["next_membership_authority"], ma_pk)
+        self.assertFalse(parsed_handoff["authority_mismatch"])
+
+        # Valid NIP-MA handoff back to relay via ["membership_authority", "none"]
+        ev_none = {
+            "kind": NIP29_KIND_GROUP_MEMBERS,
+            "pubkey": ma_pk,
+            "tags": [
+                ["d", "auth-room"],
+                ["membership_authority", "none"],
+                ["p", member_pk],
+            ],
+        }
+        parsed_none = parse_group_members_event(ev_none, expected_authority=ma_pk)
+        self.assertTrue(parsed_none["ok"])
+        self.assertTrue(parsed_none["nip_ma_enabled"])
+        self.assertTrue(parsed_none["authority_signed"])
+        self.assertFalse(parsed_none["authority_mismatch"])
+        self.assertEqual(parsed_none["authority_transition"], "handoff_to_relay")
+        self.assertEqual(parsed_none["membership_authority"], "none")
+
+        # Expected-authority mismatch returns ok=False and CLI exit 1
+        parsed_bad = parse_group_members_event(ev_handoff, expected_authority=ma_pk)
         self.assertFalse(parsed_bad["ok"])
         self.assertFalse(parsed_bad["authority_signed"])
         self.assertTrue(parsed_bad["authority_mismatch"])
 
         buf = io.StringIO()
         with mock.patch("sys.stdout", buf):
-            rc = cli_main(["nip29-inspect", "--event-json", json.dumps(ev_mismatch)])
+            rc = cli_main(
+                [
+                    "nip29-inspect",
+                    "--event-json",
+                    json.dumps(ev_handoff),
+                    "--expected-authority",
+                    ma_pk,
+                ]
+            )
         self.assertEqual(rc, 1)
         self.assertTrue(json.loads(buf.getvalue())["authority_mismatch"])
+
+        # Expected-authority match on untagged NIP-MA roster with valid_until/community passes
+        ev_untagged_ma = {
+            "kind": NIP29_KIND_GROUP_MEMBERS,
+            "pubkey": ma_pk,
+            "tags": [
+                ["d", "auth-room"],
+                ["community", "ops"],
+                ["valid_until", "1893456000"],
+                ["p", member_pk, "", "member"],
+            ],
+        }
+        parsed_untagged = inspect_nip29_payload(ev_untagged_ma, expected_authority=ma_pk)
+        self.assertTrue(parsed_untagged["ok"])
+        self.assertTrue(parsed_untagged["nip_ma_enabled"])
+        self.assertTrue(parsed_untagged["authority_signed"])
+        self.assertEqual(parsed_untagged["community"], "ops")
+        self.assertEqual(parsed_untagged["valid_until"], "1893456000")
 
         # Standard kind:39002 without membership_authority passes cleanly
         ev_plain = {
@@ -682,6 +736,12 @@ class NipMaAndBuzzGroupsTests(unittest.TestCase):
         self.assertTrue(parse_nip11_nip29({"supported_nips": [1, 29, "buzz-groups"]})["buzz_groups"])
         self.assertTrue(
             parse_nip11_nip29({"supported_extensions": ["nip-er", "buzz-groups", "buzz-push-v1"]})["buzz_groups"]
+        )
+        self.assertTrue(
+            parse_nip11_nip29({"supported_extensions": ["buzz-membership-authority"]})["membership_authority"]
+        )
+        self.assertFalse(
+            parse_nip11_nip29({"supported_extensions": ["buzz-groups"]})["membership_authority"]
         )
         self.assertTrue(parse_nip11_nip29({"extensions": ["buzz-groups"]})["buzz_groups"])
         self.assertTrue(parse_nip11_nip29({"buzz": {"groups": True}})["buzz_groups"])

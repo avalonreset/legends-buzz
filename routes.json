@@ -96,7 +96,7 @@
       "surfaces": [
         "nip29_validator"
       ],
-      "description": "Offline Jul-2026 NIP-29 and NIP-MA parser and validator for kind:9010/39005 pin lists (e and a tags), kind:39000/9002 subgroup parent/child/banner/hidden/membership_authority metadata, kind:39002 authority-signed rosters, subgroup cycle/asymmetry checks, and naddr1...?invite=<code> URIs."
+      "description": "Offline Jul-2026 NIP-29 and NIP-MA parser and validator for kind:9010/39005 pin lists (e and a tags), kind:39000/9002 subgroup parent/child/banner/hidden metadata (with NIP-MA membership_authority on kind:39000 and rejected on kind:9002), kind:39002 authority-signed rosters and handoffs (--expected-authority), subgroup cycle/asymmetry checks, and naddr1...?invite=<code> URIs."
     },
     {
       "id": "cli-inventory",

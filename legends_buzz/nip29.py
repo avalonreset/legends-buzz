@@ -113,9 +113,9 @@ def _validate_nip01_tags(tags: Any, *, context: str) -> list[list[str]]:
 
 
 def _validation_error(message: str) -> Exception:
-    from .api import BuzzValidationError
+    from .api import BuzzValidationError, scrub_secrets
 
-    return BuzzValidationError(message)
+    return BuzzValidationError(scrub_secrets(message))
 
 
 def _bech32_polymod(values: list[int]) -> int:
@@ -757,6 +757,11 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
             seen_children.add(child_id)
             children.append(child_id)
         elif t_name == "membership_authority":
+            if kind == NIP29_KIND_EDIT_METADATA:
+                raise _validation_error(
+                    "NIP-MA forbids 'membership_authority' on kind:9002 edit-metadata events; "
+                    "authority changes only via signed kind:39002 lists."
+                )
             if len(tag) < 2 or not tag[1].strip():
                 raise _validation_error("Malformed NIP-MA 'membership_authority' tag: missing 64-hex pubkey.")
             ma_pk = tag[1].strip().lower()
@@ -829,12 +834,17 @@ def parse_group_metadata_event(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
+def parse_group_members_event(
+    event: dict[str, Any],
+    *,
+    expected_authority: str | None = None,
+) -> dict[str, Any]:
     """Parse and validate a NIP-29 / NIP-MA kind:39002 group members roster event.
 
-    Supports external NIP-MA `membership_authority` pubkeys: when `membership_authority` is declared,
-    verifies whether the event `pubkey` (signer) matches the declared authority rather than assuming
-    the relay itself signed `kind:39002`.
+    Per NIP-MA, `["membership_authority", "<64-hex-or-none>"]` on `kind:39002` declares the
+    next authority receiving control (or `"none"` to return control to the relay). Pass
+    `expected_authority` (npub1... or 64-char hex) to verify that the event signer matches
+    the expected active membership authority.
     """
     if not isinstance(event, dict):
         raise _validation_error("NIP-29 group members event must be a JSON object.")
@@ -844,6 +854,12 @@ def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
             f"Expected NIP-29 group members event kind 39002, got {kind!r}."
         )
     tags = _validate_nip01_tags(event.get("tags"), context="NIP-29 group members event")
+
+    expected_authority_hex: str | None = None
+    if expected_authority is not None and str(expected_authority).strip():
+        from .api import normalize_pubkey
+
+        expected_authority_hex = normalize_pubkey(expected_authority)
 
     raw_signer = event.get("pubkey")
     signer_pubkey: str | None = None
@@ -863,6 +879,10 @@ def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
     members: list[dict[str, Any]] = []
     seen_pubkeys: set[str] = set()
     duplicate_pubkeys: list[str] = []
+    community: str | None = None
+    valid_until: str | None = None
+    roster_type: str | None = None
+    owner_pubkey: str | None = None
 
     for tag in tags:
         t_name = tag[0]
@@ -884,14 +904,30 @@ def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
             roles = [r.strip() for r in tag[2:] if r.strip()]
             members.append({"pubkey": pk, "roles": roles})
         elif t_name == "membership_authority":
-            if len(tag) < 2 or not tag[1].strip():
-                raise _validation_error("Malformed NIP-MA 'membership_authority' tag: missing 64-hex pubkey.")
-            ma_pk = tag[1].strip().lower()
-            if not _HEX64_RE.fullmatch(ma_pk):
+            if len(tag) != 2 or not tag[1].strip():
                 raise _validation_error(
-                    f"Invalid NIP-MA 'membership_authority' pubkey (expected 64-char hex): {tag[1][:80]!r}"
+                    "Malformed NIP-MA 'membership_authority' tag: expected ['membership_authority', '<64-hex-or-none>']."
                 )
-            membership_authorities.append(ma_pk)
+            raw_ma = tag[1]
+            if raw_ma == "none":
+                membership_authorities.append("none")
+            else:
+                ma_pk = raw_ma.strip().lower()
+                if not _HEX64_RE.fullmatch(ma_pk):
+                    raise _validation_error(
+                        f"Invalid NIP-MA 'membership_authority' value (expected 64-char hex or 'none'): {raw_ma[:80]!r}"
+                    )
+                membership_authorities.append(ma_pk)
+        elif t_name == "community" and len(tag) >= 2 and tag[1].strip():
+            community = tag[1].strip()
+        elif t_name == "valid_until" and len(tag) >= 2 and tag[1].strip():
+            valid_until = tag[1].strip()
+        elif t_name == "t" and len(tag) >= 2 and tag[1].strip():
+            roster_type = tag[1].strip()
+        elif t_name == "P" and len(tag) >= 2 and tag[1].strip():
+            p_upper = tag[1].strip().lower()
+            if _HEX64_RE.fullmatch(p_upper):
+                owner_pubkey = p_upper
 
     if len(group_ids) != 1:
         raise _validation_error(
@@ -903,8 +939,30 @@ def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
             f"NIP-29 kind:39002 event for '{group_id}' carries {len(membership_authorities)} 'membership_authority' tags; at most one is permitted."
         )
     membership_authority = membership_authorities[0] if membership_authorities else None
-    authority_signed = bool(membership_authority and signer_pubkey and signer_pubkey == membership_authority)
-    authority_mismatch = bool(membership_authority and signer_pubkey and signer_pubkey != membership_authority)
+    authority_transition: str | None = None
+    if membership_authority == "none":
+        authority_transition = "handoff_to_relay"
+    elif membership_authority is not None and signer_pubkey is not None:
+        authority_transition = "self_pin" if signer_pubkey == membership_authority else "handoff_or_upgrade"
+
+    if expected_authority_hex is not None:
+        authority_signed = bool(signer_pubkey and signer_pubkey == expected_authority_hex)
+        authority_mismatch = not authority_signed
+    else:
+        authority_signed = bool(
+            membership_authority
+            and membership_authority != "none"
+            and signer_pubkey
+            and signer_pubkey == membership_authority
+        )
+        authority_mismatch = False
+
+    nip_ma_enabled = bool(
+        membership_authority is not None
+        or valid_until is not None
+        or community is not None
+        or expected_authority_hex is not None
+    )
 
     return {
         "schema": "legends-buzz.nip29-group-members/v1",
@@ -912,8 +970,15 @@ def parse_group_members_event(event: dict[str, Any]) -> dict[str, Any]:
         "kind": NIP29_KIND_GROUP_MEMBERS,
         "group_id": group_id,
         "signer_pubkey": signer_pubkey,
+        "expected_authority": expected_authority_hex,
         "membership_authority": membership_authority,
-        "nip_ma_enabled": membership_authority is not None,
+        "next_membership_authority": membership_authority,
+        "authority_transition": authority_transition,
+        "community": community,
+        "valid_until": valid_until,
+        "roster_type": roster_type,
+        "owner_pubkey": owner_pubkey,
+        "nip_ma_enabled": nip_ma_enabled,
         "authority_signed": authority_signed,
         "authority_mismatch": authority_mismatch,
         "member_count": len(members),
@@ -1030,41 +1095,51 @@ def build_subgroup_tree(metadata_events: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
-def _advertises_buzz_groups(doc: dict[str, Any]) -> bool:
-    """Detect whether a NIP-11 relay document advertises the `buzz-groups` extension."""
+def _advertises_extension(doc: dict[str, Any], ext_name: str, *, bool_keys: tuple[str, ...] = ()) -> bool:
+    """Detect whether a NIP-11 relay document advertises a named Buzz extension."""
+    target = ext_name.strip().lower()
     for key in ("supported_nips", "supported_extensions", "extensions", "capabilities", "buzz_extensions"):
         val = doc.get(key)
-        if isinstance(val, list) and any(str(item).strip().lower() == "buzz-groups" for item in val):
+        if isinstance(val, list) and any(str(item).strip().lower() == target for item in val):
             return True
     for container_key in ("buzz", "nip29"):
         container = doc.get(container_key)
         if isinstance(container, dict):
-            if container.get("buzz-groups") is True or container.get("groups") is True:
+            if container.get(ext_name) is True or any(container.get(bk) is True for bk in bool_keys):
                 return True
             for sub_key in ("supported_extensions", "extensions", "capabilities"):
                 exts = container.get(sub_key)
-                if isinstance(exts, list) and any(str(item).strip().lower() == "buzz-groups" for item in exts):
+                if isinstance(exts, list) and any(str(item).strip().lower() == target for item in exts):
                     return True
     return False
 
 
+def _advertises_buzz_groups(doc: dict[str, Any]) -> bool:
+    """Detect whether a NIP-11 relay document advertises the `buzz-groups` extension."""
+    return _advertises_extension(doc, "buzz-groups", bool_keys=("groups",))
+
+
 def parse_nip11_nip29(nip11_doc: dict[str, Any] | None) -> dict[str, Any]:
-    """Parse NIP-29 and Buzz capability advertisements (including `nip29.subgroups` and `buzz-groups`) from a NIP-11 document."""
+    """Parse NIP-29 and Buzz capability advertisements (`nip29.subgroups`, `buzz-groups`, `buzz-membership-authority`)."""
     doc = nip11_doc if isinstance(nip11_doc, dict) else {}
     supported_nips = doc.get("supported_nips") if isinstance(doc.get("supported_nips"), list) else []
     nip29_obj = doc.get("nip29") if isinstance(doc.get("nip29"), dict) else None
     subgroups_advertised = bool(nip29_obj is not None and nip29_obj.get("subgroups") is True)
     buzz_groups_advertised = _advertises_buzz_groups(doc)
+    membership_authority_advertised = _advertises_extension(
+        doc, "buzz-membership-authority", bool_keys=("membership_authority", "nip_ma")
+    )
     supported = bool(29 in supported_nips or nip29_obj is not None)
     return {
         "supported": supported,
         "subgroups": subgroups_advertised,
         "buzz_groups": buzz_groups_advertised,
+        "membership_authority": membership_authority_advertised,
         "raw": nip29_obj,
     }
 
 
-def inspect_nip29_payload(payload: Any) -> dict[str, Any]:
+def inspect_nip29_payload(payload: Any, *, expected_authority: str | None = None) -> dict[str, Any]:
     """Dispatch a NIP-29 / NIP-MA event object or list of kind:39000 events to the matching parser/validator."""
     if isinstance(payload, list):
         return build_subgroup_tree(payload)
@@ -1079,7 +1154,7 @@ def inspect_nip29_payload(payload: Any) -> dict[str, Any]:
         if kind in (NIP29_KIND_GROUP_METADATA, NIP29_KIND_EDIT_METADATA):
             return parse_group_metadata_event(payload)
         if kind == NIP29_KIND_GROUP_MEMBERS:
-            return parse_group_members_event(payload)
+            return parse_group_members_event(payload, expected_authority=expected_authority)
         raise _validation_error(
             f"Unsupported NIP-29 event kind {kind!r}; expected 9002, 9010, 39000, 39002, or 39005."
         )

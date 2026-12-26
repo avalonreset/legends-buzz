@@ -12,10 +12,10 @@
   - A subgroup `kind:39000` (or `kind:9002` `edit-metadata`) carries at most one `["parent", "<parent-id>"]` tag; root groups omit `parent`.
   - Parent `kind:39000` metadata carries ordered `["child", "<child-id>"]` tags. Relays MUST reject self-references, cycles, missing parents, and `kind:9002` edits that drop existing children.
   - **No Inheritance**: Membership (`kind:9000`/`39002`) and admin roles (`kind:39001`) do NOT cascade across `parent`/`child` links; each subgroup manages its own roster independently.
-- **Group `banner`, `hidden`, and `NIP-MA` `membership_authority` Metadata Tags (`kind:39000` / `kind:9002` / `kind:39002`)**:
+- **Group `banner`, `hidden`, and `NIP-MA` `membership_authority` Metadata Tags (`kind:39000` / `kind:39002`)**:
   - `["banner", "https://..."]` specifies a group banner display image URL alongside `name`, `picture`, and `about`.
   - `["hidden"]` instructs the relay to hide group metadata (`kind:39000`) from non-members; omitting `hidden` means anyone may request group metadata.
-  - `["membership_authority", "<64-hex-pubkey>"]` (`NIP-MA`) delegates `kind:39002` member roster signing and `kind:9023` membership decisions to an external authority key. `legends-buzz nip29-inspect` validates `membership_authority` on both `kind:39000`/`9002` metadata and `kind:39002` member roster events.
+  - `["membership_authority", "<64-hex-pubkey>"]` (`NIP-MA`) on `kind:39000` delegates `kind:39002` member roster signing and `kind:9023` membership decisions to an external authority key (`kind:9002` edit-metadata carrying `membership_authority` MUST be rejected). On `kind:39002`, `["membership_authority", "<next-64-hex-or-none>"]` performs an authority upgrade/handoff (or `"none"` to return control to the relay). `legends-buzz nip29-inspect` enforces `kind:9002` rejection, validates `kind:39000`/`kind:39002` authority tags, and verifies signers against `--expected-authority <npub-or-hex64>`.
 - **Invite Code URI Suffix (`naddr1...?invite=<code>`)**:
   - Group invite links may append `?invite=<code>` to a NIP-19 `naddr1...` entity (`naddr1...?invite=<code>`).
   - `legends-buzz nip29-inspect --invite-uri "<uri>"` strictly validates the BIP-173 Bech32 checksum and NIP-19 TLV fields on the `naddr1...` prefix while cleanly extracting `<code>` into a `kind:9021` join-request `["code", "<code>"]` tag.
@@ -48,15 +48,15 @@ Block Buzz implements a two-tier moderation architecture with an immutable crypt
 Block Buzz relays natively host and coordinate Git collaboration via `NIP-34` and signed community Git governance via `NIP-GG` (`v1.0.21`):
 
 - **Community Git Governance (`buzz gov`, `NIP-GG`)**:
-  - Read or publish the community governance floor policy (`KIND_GOVERNANCE_STATE`): `buzz gov floor get` / `buzz gov floor set --expected <event-id|absent>`
-  - Read or update trusted signers: `buzz gov trusted get` / `buzz gov trusted set --expected <event-id|absent>`
+  - Read or publish the community governance floor policy (`KIND_GOVERNANCE_STATE`): `buzz gov floor get` / `buzz gov floor set --file <json-path> --expected <event-id|absent>`
+  - Read or update trusted signers: `buzz gov trusted get` / `buzz gov trusted set --file <json-path> --expected <event-id|absent>`
 - **Repositories (`buzz repos`, `NIP-34` + `NIP-GG`)**:
   - Announce a repository (`kind:30617`): `buzz repos create --id <slug> --name <name> --format json`
   - Bind a repository to a discussion channel: `buzz repos bind --repo <slug> --channel <uuid> --format json`
   - Configure branch/tag protection rules (`1.0.0+`): `buzz repos protect set --repo <slug> ...`
   - Read or change the relay-hosted default branch (`1.0.0+`): `buzz repos default-branch get --repo <slug>`
-  - Inspect merged governance rules, receipts, rules, and labels (`1.0.21+`): `buzz repos effective|receipts|rules|labels --repo <slug> --format json`
-  - Grant, list, or revoke time-bounded Git permissions (`1.0.21+`): `buzz repos grant --repo <slug> --pubkey <pk> --git <read|push|manage> --for <duration>`, `buzz repos grants --repo <slug>`, `buzz repos revoke --repo <slug> --pubkey <pk>`
+  - Inspect or update merged governance rules, receipts, rules, and labels (`1.0.21+`): `buzz repos effective --repo <30617:owner-pubkey:repo-id>`, `buzz repos receipts --repo <30617:owner-pubkey:repo-id> [--before <seq>] [--limit <1..200>]`, `buzz repos rules|labels --repo <30617:owner-pubkey:repo-id> <get | set --file <json-path> --expected <event-id|absent>>`
+  - Grant, list, or revoke time-bounded Git permissions (`1.0.21+`): `buzz repos grant (--repo <30617:owner-pubkey:repo-id> | --all) --agent <64-hex-pubkey> --git <read|push|manage> [--for <duration>]`, `buzz repos grants --repo <30617:owner-pubkey:repo-id>`, `buzz repos revoke (--repo <30617:owner-pubkey:repo-id> | --all) --grant <grant-event-id>`
 - **People Groups (`buzz groups`, `1.0.21+`)**:
   - Manage people-only `type=group` rosters (gated on NIP-11 `buzz-groups`): `buzz groups create|list|get|update|add|remove`.
 - **Issues (`buzz issues`, `kind:1621`)**:

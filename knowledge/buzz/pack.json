@@ -15,7 +15,7 @@
     },
     {
       "path": "identity-membership-and-nip-fi.md",
-      "sha256": "006d7ff8173ead2f142aa1dd4cf55773d81f087e3ad232a5ef54d2eadfce4b64"
+      "sha256": "57d88b4b7187cb2bc8bef2a8f928946d9cb61d417bf7430b29cf8a92725db9e8"
     },
     {
       "path": "index.md",
@@ -23,11 +23,11 @@
     },
     {
       "path": "mcp-to-cli-complete-map.md",
-      "sha256": "3d99e36fc2fb62394e947ca71e1eacd22daf5a0c8b68b1bac967a259421c5c1e"
+      "sha256": "9a55ac4656e1a554174ab8a6dae2074a488ed77fa3ac403ef6eee6a7e5b2f70a"
     },
     {
       "path": "moderation-projects-and-workflows.md",
-      "sha256": "689f0988b4f6d8facff07b81dec313e6a256dc008136296d727b15e3797caed7"
+      "sha256": "16e3a4a2f87e8c8ed5c2ceca54156b309e6cca7bd185a38662d2cf62fee9a6e6"
     },
     {
       "path": "overview.md",

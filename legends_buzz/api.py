@@ -220,7 +220,9 @@ def normalize_pubkey(value: str) -> str:
         return _bech32_decode_32bytes(raw, "npub")
     cleaned = raw.lower()
     if not re.fullmatch(r"[0-9a-f]{64}", cleaned):
-        raise BuzzValidationError(f"Invalid Nostr public key (expected npub1... or 64-char hex): {value}")
+        raise BuzzValidationError(
+            f"Invalid Nostr public key (expected npub1... or 64-char hex): {scrub_secrets(str(value))[:80]}"
+        )
     return cleaned
 
 
@@ -770,6 +772,7 @@ def probe_relay(
             "nip29": nip29_caps,
             "supports_nip29_subgroups": nip29_caps["subgroups"],
             "supports_buzz_groups": nip29_caps["buzz_groups"],
+            "supports_nip_ma": nip29_caps["membership_authority"],
             "auth_required": bool(limitation.get("auth_required")),
             "restricted_writes": bool(limitation.get("restricted_writes")),
             "requires_nip_fi": requires_nip_fi,
@@ -906,7 +909,28 @@ def run_buzz_cli(
         raise BuzzOperationError(f"Failed to execute buzz CLI: {scrub_secrets(str(exc))}") from exc
 
     elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
-    known = [s.strip() for s in (private_key, federated_token) if s and len(s.strip()) >= 16]
+    raw_candidates = (
+        private_key,
+        federated_token,
+        env.get("BUZZ_PRIVATE_KEY"),
+        env.get("BUZZ_NSEC"),
+        env.get("BUZZ_PRIVATE_KEY_HEX"),
+        env.get("BUZZ_FEDERATED_IDENTITY_TOKEN"),
+    )
+    known: list[str] = []
+    for cand in raw_candidates:
+        if not cand or not isinstance(cand, str):
+            continue
+        stripped = cand.strip()
+        if len(stripped) >= 16 and stripped not in known:
+            known.append(stripped)
+        if stripped.lower().startswith("nsec1"):
+            try:
+                decoded_hex = _bech32_decode_32bytes(stripped, "nsec")
+            except BuzzValidationError:
+                decoded_hex = None
+            if decoded_hex and decoded_hex not in known:
+                known.append(decoded_hex)
 
     def _redact_known(text: str) -> str:
         for secret in known:
@@ -1109,14 +1133,26 @@ def membership_check(
     summarized_channels = []
     for item in channel_list:
         if isinstance(item, dict):
-            summarized_channels.append(
-                {
-                    "id": item.get("id") or item.get("channel_id"),
-                    "name": item.get("name"),
-                    "channel_type": item.get("channel_type") or item.get("type"),
-                    "visibility": item.get("visibility") or item.get("access"),
-                }
-            )
+            raw_ma = item.get("membership_authority")
+            if not raw_ma and isinstance(item.get("tags"), list):
+                for tag in item["tags"]:
+                    if isinstance(tag, list) and len(tag) >= 2 and tag[0] == "membership_authority" and isinstance(tag[1], str):
+                        raw_ma = tag[1]
+                        break
+            ma_clean = None
+            if isinstance(raw_ma, str):
+                ma_candidate = raw_ma.strip().lower()
+                if re.fullmatch(r"[0-9a-f]{64}", ma_candidate):
+                    ma_clean = ma_candidate
+            entry: dict[str, Any] = {
+                "id": item.get("id") or item.get("channel_id"),
+                "name": item.get("name"),
+                "channel_type": item.get("channel_type") or item.get("type"),
+                "visibility": item.get("visibility") or item.get("access"),
+            }
+            if ma_clean:
+                entry["membership_authority"] = ma_clean
+            summarized_channels.append(entry)
 
     unread_summary: Any = None
     inv = cli_inventory(buzz_bin=buzz_bin)

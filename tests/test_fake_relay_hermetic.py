@@ -1051,6 +1051,68 @@ class SecretKeyNeverLoggedTests(unittest.TestCase):
         self.assertIn(self.alice.pubkey, text)  # public keys are not secrets and must survive
         self._assert_clean(scrub_secrets(f"BUZZ_PRIVATE_KEY='{self.alice.hex}' and {self.alice.nsec}"))
 
+    def test_env_inherited_cli_and_nsec_decoded_hex_are_redacted(self) -> None:
+        """Direct run_buzz_cli() calls without explicit private_key redact env-inherited hex64, tokens, and nsec-decoded hex."""
+        fake_bin = {"found": True, "path": "buzz", "source": "test", "rejected_gui_collisions": []}
+        # 1. Env-inherited bare 64-hex key and federated token
+        token = "fed_secret_token_9876543210abcdef"
+        with mock.patch.dict(
+            os.environ,
+            {"BUZZ_PRIVATE_KEY": self.alice.hex, "BUZZ_FEDERATED_IDENTITY_TOKEN": token},
+            clear=False,
+        ):
+            with (
+                mock.patch("legends_buzz.api.resolve_buzz_binary", return_value=fake_bin),
+                mock.patch(
+                    "subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        ["buzz"],
+                        1,
+                        stdout="",
+                        stderr=f"panic: key={self.alice.hex} tok={token}",
+                    ),
+                ),
+            ):
+                res = run_buzz_cli(["channels", "list"])
+                self.assertNotIn(self.alice.hex, res["stderr"])
+                self.assertNotIn(token, res["stderr"])
+                self.assertIn("[REDACTED_KNOWN_SECRET]", res["stderr"])
+
+        # 2. nsec1... private_key also redacts its decoded 64-hex scalar if echoed bare on stderr
+        with (
+            mock.patch("legends_buzz.api.resolve_buzz_binary", return_value=fake_bin),
+            mock.patch(
+                "subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    ["buzz"],
+                    1,
+                    stdout="",
+                    stderr=f"panic: decoded scalar {self.alice.hex}",
+                ),
+            ),
+        ):
+            res2 = run_buzz_cli(["channels", "list"], private_key=self.alice.nsec)
+            self.assertNotIn(self.alice.hex, res2["stderr"])
+            self.assertNotIn(self.alice.nsec, res2["stderr"])
+            self.assertIn("[REDACTED_KNOWN_SECRET]", res2["stderr"])
+
+    def test_library_validation_errors_scrub_nsec_secrets(self) -> None:
+        """Direct Python API calls to normalize_pubkey and nip29 validators scrub accidental nsec1... inputs."""
+        from legends_buzz.api import normalize_pubkey
+        from legends_buzz.nip29 import parse_group_members_event, parse_group_metadata_event
+
+        with self.assertRaises(BuzzValidationError) as ctx1:
+            normalize_pubkey(self.alice.nsec)
+        self.assertNotIn(self.alice.nsec, str(ctx1.exception))
+
+        with self.assertRaises(BuzzValidationError) as ctx2:
+            parse_group_metadata_event({"kind": 39000, "tags": [["d", "g1"], ["membership_authority", self.alice.nsec]]})
+        self.assertNotIn(self.alice.nsec, str(ctx2.exception))
+
+        with self.assertRaises(BuzzValidationError) as ctx3:
+            parse_group_members_event({"kind": 39002, "pubkey": self.alice.nsec, "tags": [["d", "g1"]]})
+        self.assertNotIn(self.alice.nsec, str(ctx3.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

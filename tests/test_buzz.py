@@ -420,6 +420,25 @@ class McpMapAndBlueprintTests(unittest.TestCase):
         for new_sub in ("effective", "receipts", "rules", "labels", "grant", "revoke", "grants"):
             self.assertIn(new_sub, repo_subs)
 
+        repos_by_name = {s["name"]: s for s in repos_domain["subcommands"]}
+        self.assertIn("--agent <64-hex-pubkey>", repos_by_name["grant"]["syntax"])
+        self.assertNotIn("--pubkey", repos_by_name["grant"]["syntax"])
+        self.assertIn("--grant <grant-event-id>", repos_by_name["revoke"]["syntax"])
+        self.assertNotIn("--pubkey", repos_by_name["revoke"]["syntax"])
+        self.assertTrue(repos_by_name["rules"]["mutates"])
+        self.assertIn("--file <json-path>", repos_by_name["rules"]["syntax"])
+        self.assertTrue(repos_by_name["labels"]["mutates"])
+        self.assertIn("--file <json-path>", repos_by_name["labels"]["syntax"])
+
+        gov_by_name = {s["name"]: s for s in gov_domain["domains"][0]["subcommands"]}
+        self.assertIn("--file <json-path>", gov_by_name["floor"]["syntax"])
+        self.assertIn("--file <json-path>", gov_by_name["trusted"]["syntax"])
+
+        groups_by_name = {s["name"]: s for s in groups_domain["domains"][0]["subcommands"]}
+        self.assertIn("--pubkeys-file", groups_by_name["add"]["syntax"])
+        self.assertNotIn("npub", groups_by_name["add"]["syntax"])
+        self.assertNotIn("npub", groups_by_name["remove"]["syntax"])
+
         filtered = query_mcp_map(domain="projects")
         self.assertEqual(filtered["domain_count"], 1)
         self.assertEqual(filtered["domains"][0]["domain"], "projects")
@@ -737,21 +756,43 @@ class MembershipAuditAndCanaryTests(unittest.TestCase):
         ch_uuid = "5ff0675d-acdd-5468-9b80-7a9bee474e56"
         owner_hex = "f87ad5a085eff18299c8409dc13be588444aa7db7d7ee41ef2de03d18f6400cb"
         ma_hex = "c" * 64
-        fake_membership = {
+        fake_probe = {
             "relay_url": "https://buzz.example.com",
-            "status": "member",
-            "channels": [{"id": ch_uuid, "name": "trusted-ops"}],
-            "remediation": None,
+            "healthy": True,
+            "nip11": {
+                "supports_buzz_groups": True,
+                "supports_nip_ma": True,
+                "requires_nip_fi": False,
+            },
+        }
+        fake_channels_cli = {
+            "ok": True,
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "",
+            "json": [
+                {
+                    "id": ch_uuid,
+                    "name": "trusted-ops",
+                    "channel_type": "text",
+                    "visibility": "private",
+                    "membership_authority": ma_hex.upper(),
+                }
+            ],
+        }
+        fake_unread_cli = {
+            "ok": True,
+            "exit_code": 0,
+            "stdout": "[]",
+            "stderr": "",
+            "json": [],
         }
         fake_members_cli = {
             "ok": True,
             "exit_code": 0,
             "stdout": "",
             "stderr": "",
-            "json": {
-                "membership_authority": ma_hex,
-                "members": [{"pubkey": owner_hex, "role": "owner"}],
-            },
+            "json": [{"pubkey": owner_hex, "role": "owner"}],
         }
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / "buzz.env"
@@ -760,8 +801,12 @@ class MembershipAuditAndCanaryTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with (
-                mock.patch("legends_buzz.api.membership_check", return_value=fake_membership),
-                mock.patch("legends_buzz.api.run_buzz_cli", return_value=fake_members_cli),
+                mock.patch("legends_buzz.api.probe_relay", return_value=fake_probe),
+                mock.patch("legends_buzz.api.cli_inventory", return_value={"generation": "1.0.0+"}),
+                mock.patch(
+                    "legends_buzz.api.run_buzz_cli",
+                    side_effect=[fake_channels_cli, fake_unread_cli, fake_members_cli],
+                ),
             ):
                 audit = owner_access_audit(env_file=env_file, expected_pubkey=owner_hex)
                 self.assertTrue(audit["ok"])

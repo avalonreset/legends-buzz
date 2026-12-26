@@ -43,7 +43,7 @@ Nearly every capability exposed by the official Buzz MCP surfaces (standalone No
 | `messages` | `0.5.x` | `send`, `send-diff`, `edit`, `delete`, `report` (`1.0.0`), `get`, `thread`, `search`, `vote` | `NIP-29`, `NIP-10`, `NIP-56` |
 | `channels` | `0.5.x` | `list`, `unread` (`1.0.0`), `get`, `search`, `create` (supports `--template`), `update`, `topic`, `purpose`, `join`, `leave`, `archive`, `unarchive`, `delete`, `members`, `add-member`, `remove-member`, `set-add-policy` | `NIP-29`, `NIP-MA` |
 | `groups` | `1.0.21` | `create`, `list`, `get`, `update`, `add`, `remove` (people-only `type=group` channels; gated on NIP-11 `buzz-groups`) | `NIP-29`, `NIP-11` |
-| `gov` | `1.0.21` | `floor <get\|set> [--expected <id\|absent>]`, `trusted <get\|set> [--expected <id\|absent>]` | `NIP-GG`, `NIP-34` |
+| `gov` | `1.0.21` | `floor <get \| set --file <json-path> --expected <id\|absent>>`, `trusted <get \| set --file <json-path> --expected <id\|absent>>` | `NIP-GG`, `NIP-34` |
 | `canvas` | `0.5.x` | `get`, `set`, `history`, `restore` | `NIP-29` |
 | `sidebar` | `1.0.0` | `sections` (`list`, `create`, `update`, `delete`, `reorder`, `move`, `unassign`), `sort`, `stars`, `mutes`, `projects` | `NIP-51`, `NIP-78` |
 | `reactions` | `0.5.x` | `add`, `remove`, `get` | `NIP-25`, `NIP-30` |
@@ -96,8 +96,8 @@ buzz --format json messages send --channel <channel-uuid> --content "Verified on
 
 # 4. Inspect NIP-GG Git governance floor, effective repo rules, and time-bounded grants
 buzz --format json gov floor get
-buzz --format json repos effective --repo <repo-slug>
-buzz --format json repos grant --repo <repo-slug> --pubkey <npub-or-hex> --git push --for 24h
+buzz --format json repos effective --repo 30617:<owner-pubkey>:<repo-id>
+buzz --format json repos grant --repo 30617:<owner-pubkey>:<repo-id> --agent <64-hex-pubkey> --git push --for 24h
 
 # 5. Update a memory engram safely using optimistic concurrency (--base-hash)
 BASE_HASH="$(buzz mem hash runbook-notes)"

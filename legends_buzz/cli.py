@@ -106,8 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
         "nip29-inspect",
         help=(
             "Offline Jul-2026 NIP-29 and NIP-MA parser and validator for kind:9010/39005 pin lists, "
-            "kind:39000/9002 subgroup/banner/hidden/membership_authority metadata, kind:39002 rosters, "
-            "and naddr1...?invite=<code> URIs."
+            "kind:39000/9002 subgroup/banner/hidden metadata (with NIP-MA membership_authority on kind:39000), "
+            "kind:39002 rosters, and naddr1...?invite=<code> URIs."
         ),
     )
     nip29_p.add_argument(
@@ -125,6 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Path to a JSON file containing a NIP-29 event or array of kind:39000 metadata events.",
+    )
+    nip29_p.add_argument(
+        "--expected-authority",
+        default=None,
+        help="Optional expected NIP-MA signer pubkey (npub1... or 64-char hex) to verify against kind:39002 event.pubkey.",
     )
     nip29_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
@@ -338,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"Invalid JSON passed to nip29-inspect: {scrub_secrets(str(exc))[:200]}"
                 ) from exc
             try:
-                res = inspect_nip29_payload(parsed_payload)
+                res = inspect_nip29_payload(parsed_payload, expected_authority=args.expected_authority)
             except RecursionError as exc:
                 raise BuzzValidationError(
                     f"NIP-29 payload exceeded maximum nesting depth: {scrub_secrets(str(exc))[:200]}"

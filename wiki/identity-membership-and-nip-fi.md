@@ -47,9 +47,9 @@ buzz channels add-member --channel <channel-uuid> --pubkey <owner-hex-or-npub> -
 
 Block Buzz (`block/buzz/docs/nips/NIP-MA.md`) adds an opt-in **Membership Authority (`NIP-MA`)** layer so clients and agents do not have to blindly trust a relay operator for channel rosters:
 
-- A channel declaring `["membership_authority", "<64-hex-pubkey>"]` in its `kind:39000` metadata (or `kind:9002` edit-metadata) delegates roster signing to that external authority key.
-- Under `NIP-MA`, `kind:39002` group member lists are signed by the declared `membership_authority` pubkey rather than the relay pubkey, and membership requests receive signed `kind:9023` decision events.
-- Use `legends-buzz nip29-inspect --event-json '<kind-39000-or-39002>'` to validate `membership_authority` pubkeys and detect `authority_mismatch` when a `kind:39002` event's signer does not match its declared authority.
+- A channel declaring `["membership_authority", "<64-hex-pubkey>"]` in its `kind:39000` metadata delegates roster signing to that external authority key (`kind:9002` edit-metadata carrying `membership_authority` MUST be rejected).
+- Under `NIP-MA`, `kind:39002` group member lists are signed by the active membership authority rather than the relay pubkey (carrying `["membership_authority", "<next-64-hex-or-none>"]` only for handoffs/upgrades or `"none"` to return control to the relay), and membership requests receive signed `kind:9023` decision events.
+- Use `legends-buzz nip29-inspect --event-json '<kind-39000-or-39002>' [--expected-authority <npub-or-hex64>]` to validate `membership_authority` tags, reject `kind:9002` authority mutations, inspect handoffs/upgrades, and detect `authority_mismatch` when a `kind:39002` event's signer does not match `--expected-authority`.
 - `legends-buzz owner-access-audit` reports any `NIP-MA`-enabled channels in `nip_ma_channels` so operators know which rosters are externally attested.
 
 ## 5. `groups` (`type=group`) vs Ordinary Channels
