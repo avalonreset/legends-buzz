@@ -10,7 +10,7 @@
 [![domains](https://img.shields.io/badge/router-30%20domains%20%C2%B7%20149%20subcommands-000000?style=flat-square&labelColor=000000&color=ff0000)](legends_buzz/mcp_map.py)
 [![license](https://img.shields.io/github/license/avalonreset/legends-buzz?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
-[![CTO Legends Module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-buzz) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-buzz](https://cto-legends.com/modules/legends-buzz) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
+[![cto-legends module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-buzz) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-buzz](https://cto-legends.com/modules/legends-buzz) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
 
 **Zero-dependency Block Buzz Nostr relay messaging, NIP-01/NIP-19 secp256k1 key hygiene, NIP-29/NIP-MA/NIP-GG pinning, subgroup, governance, and invite diagnostics, 6-surface relay health audit, and hash-locked publishing CLI (`legends-buzz`) for coding agents: route all 30 Block Buzz domains and 149 subcommands without an ambient MCP daemon, diagnose NIP-OA vs NIP-FI channel membership 403s, reconstruct connected `kind:9` reply threads, inspect untrusted media across five security gates, and attach operational relay runbooks to [`legends-empire`](https://github.com/avalonreset/legends-empire).**
 
@@ -181,7 +181,7 @@ MIT License. See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), and [THIRD_PARTY_NO
 
 Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and speak your task in plain English.
 
-Running a company and not a terminal? Founders and operators who want this way of working applied directly to their own business stack have one route: message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) or start with a 48-hour diagnostic at [cto-legends.com/home#home-offer](https://cto-legends.com/home#home-offer). The desk is async, so the conversation starts the moment you write and nobody forces you onto a sales call.
+Running a company and not a terminal? Founders and operators who want this way of working applied directly to their own business stack have one route: message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm). The desk is async, so the conversation starts the moment you write and nobody forces you onto a sales call.
 
 <p align="center"><a href="https://cto-legends.com/dm"><img src="assets/cards/r1/slot-7-message-avalon-reset.svg" width="100%" alt="Want this way of working applied to your own stack? Message Avalon Reset at cto-legends.com/dm"></a></p>
 
@@ -189,5 +189,5 @@ Running a company and not a terminal? Founders and operators who want this way o
 
 **Specification & benchmarks on cto-legends.com:**
 - **Module specification & architecture matrix:** [cto-legends.com/modules/legends-buzz](https://cto-legends.com/modules/legends-buzz)
-- **Related engineering dispatches:** [MCP vs CLI: The 46x Token Tax & Prompt-Cache Architecture](https://cto-legends.com/blog?post=mcp-vs-cli) · [AI Agent Governance: PreToolUse Kernel Gates & Context Compaction](https://cto-legends.com/blog?post=ai-agent-governance) · [Hetzner vs DigitalOcean: Sovereign Bare-Metal & Coolify TCO](https://cto-legends.com/blog?post=hetzner-vs-digitalocean)
-- **Ecosystem hub:** [cto-legends.com/home](https://cto-legends.com/home)
+- **Related engineering dispatches:** [MCP vs CLI: The 46x Token Tax & Prompt-Cache Architecture](https://cto-legends.com/blog/mcp-vs-cli) · [AI Agent Governance: PreToolUse Kernel Gates & Context Compaction](https://cto-legends.com/blog/ai-agent-governance) · [Hetzner vs DigitalOcean: Sovereign Bare-Metal & Coolify TCO](https://cto-legends.com/blog/hetzner-vs-digitalocean)
+- **Ecosystem hub:** [cto-legends.com](https://cto-legends.com/)
