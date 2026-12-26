@@ -10,6 +10,8 @@
 [![domains](https://img.shields.io/badge/router-30%20domains%20%C2%B7%20149%20subcommands-000000?style=flat-square&labelColor=000000&color=ff0000)](legends_buzz/mcp_map.py)
 [![license](https://img.shields.io/github/license/avalonreset/legends-buzz?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
+[![CTO Legends Module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-buzz) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-buzz](https://cto-legends.com/modules/legends-buzz) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
+
 **Zero-dependency Block Buzz Nostr relay messaging, NIP-01/NIP-19 secp256k1 key hygiene, NIP-29/NIP-MA/NIP-GG pinning, subgroup, governance, and invite diagnostics, 6-surface relay health audit, and hash-locked publishing CLI (`legends-buzz`) for coding agents: route all 30 Block Buzz domains and 149 subcommands without an ambient MCP daemon, diagnose NIP-OA vs NIP-FI channel membership 403s, reconstruct connected `kind:9` reply threads, inspect untrusted media across five security gates, and attach operational relay runbooks to [`legends-empire`](https://github.com/avalonreset/legends-empire).**
 
 ![Agent Handoff](assets/cards/r1/slot-1-agent-handoff.svg)
