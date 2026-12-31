@@ -1,5 +1,4 @@
-<a name="banner"></a>
-<a name="legends-buzz"></a>
+<a name="banner"></a><a name="legends-buzz"></a>
 
 # ![legends-buzz](assets/banner.webp)
 
